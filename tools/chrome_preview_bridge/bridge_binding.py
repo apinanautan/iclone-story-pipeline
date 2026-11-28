@@ -1,9 +1,26 @@
 """Explicit local preview binding; never infer a new chat from browser history."""
 from pathlib import Path
 from urllib.parse import urlsplit
-import json,re,time,uuid
+from contextlib import contextmanager
+import json,re,time,uuid,os
 ROOT=Path(__file__).resolve().parent
 STATE=ROOT.parent/'preview_bridge_local'
+
+@contextmanager
+def bridge_lock(directory):
+    directory.mkdir(exist_ok=True)
+    with (directory/'bridge.lock').open('a+b') as f:
+        if os.name=='nt':
+            import msvcrt
+            f.seek(0)
+            # Windows allows locking a byte past EOF, so no initialization write is needed.
+            msvcrt.locking(f.fileno(),msvcrt.LK_LOCK,1)
+        else:
+            import fcntl
+            fcntl.flock(f,fcntl.LOCK_EX)
+        # Closing the handle releases the lock, including when a process crashes.
+        yield
+
 def read(p):
     try:return json.loads(p.read_text(encoding='utf-8-sig'))
     except (OSError,ValueError):return {}
@@ -17,16 +34,21 @@ def current():
     return n
 def binding():
     return read(STATE/'authorization.local.json')
-def bind(url,need_story=True):
+def conversation_url(url):
     u=urlsplit(url)
-    if u.scheme!='https' or u.netloc!='chatgpt.com' or not re.search(r'/c/[a-zA-Z0-9-]+/?$',u.path):raise ValueError('Invalid conversation URL')
+    if u.scheme!='https' or u.netloc!='chatgpt.com' or not re.search(r'/c/[a-zA-Z0-9-]+/?$',u.path):
+        raise ValueError('Invalid conversation URL')
+    return 'https://chatgpt.com'+u.path.rstrip('/')
+
+def bind(url,need_story=True):
+    target=conversation_url(url)
     try:n=current()
     except ValueError:
         if need_story:raise
         n={}   # chat code / snap: binding a chat needs no open story (user 2026-11-28)
     j=read(STATE/'job.json')
     if j.get('state') in ('pending','claimed','needs_review') or (n.get('step')=='cams' and n.get('state')=='running'):raise ValueError('Preview is busy; resolve it before rebinding')
-    b={'story':n.get('story'),'url':u.origin if hasattr(u,'origin') else 'https://chatgpt.com'+u.path.rstrip('/')}
+    b={'story':n.get('story'),'url':target}
     STATE.mkdir(exist_ok=True)
     p=STATE/'authorization.tmp';p.write_text(json.dumps(b,ensure_ascii=False),encoding='utf-8');p.replace(STATE/'authorization.local.json')
     return b
@@ -34,6 +56,16 @@ def bind(url,need_story=True):
 def handoff_pending():
     h=read(STATE/"handoff.json")
     if h.get("state")=="pending" and time.time()-h.get("created",0)<86400:return h
+    return {}
+
+def handoff_to_observe():
+    h=handoff_pending()
+    if h:return h
+    # Resume an interrupted bind only for the held image issued with this code.
+    h=read(STATE/'handoff.json')
+    j=read(STATE/'job.json')
+    if h.get('state')=='bound' and time.time()-h.get('created',0)<86400 and j.get('state')=='waiting_chat' and j.get('handoff')==h.get('id'):
+        return h
     return {}
 
 def handoff_options():
@@ -59,18 +91,21 @@ def chat_code():
     """Code GPT writes in its reply so the plugin binds THAT chat (user 2026-11-28: no bind button)."""
     from sleep_session import state
     if state(ROOT.parent.parent).get("enabled"):return ""
-    h=handoff_pending()
-    if not h:
-        h=dict(id=uuid.uuid4().hex,state="pending",created=time.time(),mode="chat_code")
-        STATE.mkdir(exist_ok=True)
-        p=STATE/"handoff.tmp";p.write_text(json.dumps(h,ensure_ascii=False),encoding="utf-8");p.replace(STATE/"handoff.json")
-    return "[iClone Handoff "+h["id"]+"]"
+    with bridge_lock(STATE):
+        h=handoff_to_observe()
+        if not h:
+            h=dict(id=uuid.uuid4().hex,state="pending",created=time.time(),mode="chat_code")
+            p=STATE/"handoff.tmp";p.write_text(json.dumps(h,ensure_ascii=False),encoding="utf-8");p.replace(STATE/"handoff.json")
+        return "[iClone Handoff "+h["id"]+"]"
 
 def handoff_create(part=None,story=None,kind="continue"):
     from prompt_handoff import build
     from sleep_session import state
     base=ROOT.parent.parent
     if state(base).get("enabled"):raise ValueError("Sleep is active")
+    j=read(STATE/'job.json')
+    if j.get('state')=='waiting_chat' and j.get('handoff')==handoff_to_observe().get('id'):
+        raise ValueError("A snapshot is already waiting for its posted handoff code")
     # No part selector or snapshot: bind to actual active story when the user posts.
     h=dict(id=uuid.uuid4().hex,state="pending",created=time.time(),mode="generic")
     prompt="[iClone Handoff "+h["id"]+"]\n"+build(kind,base)
@@ -79,9 +114,16 @@ def handoff_create(part=None,story=None,kind="continue"):
     return {"prompt":prompt}
 
 def handoff_bind(id,url):
-    h=handoff_pending()
+    h=handoff_to_observe()
     if not h or h["id"]!=id:raise ValueError("Unknown or expired handoff")
-    free=h.get("mode")=="chat_code"
+    target=conversation_url(url)
+    j=read(STATE/'job.json')
+    held=j.get('state')=='waiting_chat' and j.get('handoff')==id
+    if held and not (STATE/'preview.jpg').is_file():
+        raise ValueError("Held snapshot image is missing")
+    if h.get('state')=='bound' and (h.get('url')!=target or binding().get('url')!=target):
+        raise ValueError("Handoff already confirmed for a different conversation")
+    free=h.get("mode")=="chat_code" or held
     n={} if free else current()
     if h.get("mode") not in ("generic","chat_code") and (n["story"],str(n["part"]))!=(h["story"],h["part"]):raise ValueError("Target not selected yet")
     from sleep_session import state
@@ -90,11 +132,6 @@ def handoff_bind(id,url):
     if raw.get("state")=="running":raise ValueError("Production step running; wait")
     # A confirmed newer handoff may supersede a stranded, unsent old-chat draft.
     # Never touch an ambiguous sending/needs_review job, or an active same-chat job.
-    u=urlsplit(url)
-    if u.scheme!='https' or u.netloc!='chatgpt.com' or not re.search(r'/c/[a-zA-Z0-9-]+/?$',u.path):
-        raise ValueError("Invalid conversation URL")
-    target='https://chatgpt.com'+u.path.rstrip('/')
-    j=read(STATE/'job.json')
     if (h.get("mode") in ("generic","chat_code") and j.get("state")=="claimed"
         and j.get("phase")=="drafted" and j.get("diagnostic")=="waiting: bound chat not unique"
         and j.get("url")!=target and j.get("created",0)<h.get("created",0)
@@ -107,13 +144,14 @@ def handoff_bind(id,url):
         if (STATE/'preview.jpg').is_file():shutil.copy2(STATE/'preview.jpg',archive/'preview.jpg')
         j.update(state="superseded",result="New verified handoff; unsent old-chat draft archived, not delivered")
         p=STATE/'job.tmp';p.write_text(json.dumps(j,ensure_ascii=False),encoding="utf-8");p.replace(STATE/'job.json')
-    b=bind(url,need_story=not free)
-    if h.get("mode") not in ("generic","chat_code"):b["part"]=h["part"]
-    p=STATE/"authorization.tmp";p.write_text(json.dumps(b,ensure_ascii=False),encoding="utf-8");p.replace(STATE/"authorization.local.json")
-    h.update(state="bound",url=b["url"])
-    p=STATE/"handoff.tmp";p.write_text(json.dumps(h,ensure_ascii=False),encoding="utf-8");p.replace(STATE/"handoff.json")
-    j=read(STATE/'job.json')
-    if j.get('state')=='waiting_chat' and (STATE/'preview.jpg').is_file():   # held snap -> this chat now
+    b=binding() if h.get('state')=='bound' else bind(url,need_story=not free)
+    if h.get('state')!='bound':
+        if h.get("mode") not in ("generic","chat_code"):
+            b["part"]=h["part"]
+            p=STATE/"authorization.tmp";p.write_text(json.dumps(b,ensure_ascii=False),encoding="utf-8");p.replace(STATE/"authorization.local.json")
+        h.update(state="bound",url=b["url"])
+        p=STATE/"handoff.tmp";p.write_text(json.dumps(h,ensure_ascii=False),encoding="utf-8");p.replace(STATE/"handoff.json")
+    if held:
         j.update(state='pending',url=b['url'],created=time.time())
         p=STATE/'job.tmp';p.write_text(json.dumps(j,ensure_ascii=False),encoding="utf-8");p.replace(STATE/'job.json')
     return b

@@ -16,9 +16,10 @@ p{white-space:pre-wrap;margin:2px 0 6px;font-size:12px;color:var(--mut)}
 <button id="copy-continue">คัดลอก Prompt ทำงานต่อ (ทุกเรื่อง ทำต่อเฉพาะที่ยังไม่เสร็จ)</button>
 <p id="copystatus" role="status"></p>
 <h3>2. ติดตามงาน (ส่งข้อความเตือนทุก 30 วินาทีจนถึงเป้า)</h3>
-<p id="goalstatus">กำลังอ่านสถานะ</p>
+<p id="goalmachine"></p><div id="goalrooms" aria-label="ห้องที่กำลังติดตาม"></div>
+<button id="goalallpause" hidden>หยุดติดตามทุกห้องบนเครื่องนี้</button><p id="goalaction" role="status"></p><p id="goalstatus">กำลังอ่านสถานะ</p>
 <div class="row"><button id="goalresume">เริ่มติดตาม</button><button id="goalpause">พัก</button></div>
 <h3>3. Sleep Mode (ทำเรื่องที่เปิดอยู่จนจบเอง)</h3>
 <p id="sleep-status">กำลังอ่านสถานะ</p>
 <div class="row"><button id="sleep-start" disabled>เริ่มทำงาน</button><button id="sleep-pause" disabled>หยุด</button></div>
-<script src="config.local.js"></script><script src="popup.js"></script><script src="sleep_popup.js"></script></html>
+<script src="config.local.js"></script><script src="goal_device.local.js"></script><script src="popup.js"></script><script src="sleep_popup.js"></script></html>

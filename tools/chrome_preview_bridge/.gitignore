@@ -2,3 +2,4 @@ relay.key
 config.local.js
 __pycache__/
 *.bak
+goal_device.local.js

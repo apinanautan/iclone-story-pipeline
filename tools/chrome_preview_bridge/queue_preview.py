@@ -6,13 +6,21 @@
 - status_line() is the one-line send state the Preview window shows
 """
 from pathlib import Path
-import sys,json,uuid,os,re,time,subprocess,urllib.request,urllib.error
+import sys,json,uuid,os,re,time,subprocess,urllib.request,urllib.error,hashlib,socket
 from urllib.parse import urlsplit
-from bridge_binding import current,binding,handoff_pending
+from bridge_binding import current,binding,handoff_pending,handoff_to_observe,bridge_lock
 ROOT=Path(__file__).resolve().parent
 STATE=ROOT.parent/'preview_bridge_local'
 PORT=18764
 STALE=600   # a claimed/needs_review job older than this is stuck, not "in progress"
+
+def log_bridge(stage,detail):
+    try:
+        STATE.mkdir(exist_ok=True)
+        with (STATE/'relay.log').open('a',encoding='utf-8') as log:
+            log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {stage} {detail}\n")
+    except OSError as e:
+        print(f"Preview diagnostic unavailable: {e}",file=sys.stderr)
 
 def relay_up(timeout=0.5):
     try:
@@ -35,7 +43,7 @@ def restart_if_old():
     stop it (only when no image is mid-delivery) so ensure_relay starts the new one."""
     import hashlib
     run=relay_code()
-    if run is None or run==hashlib.sha256((ROOT/'relay.py').read_bytes()).hexdigest()[:16]:return False
+    if run is None or run==hashlib.sha256((ROOT/'relay.py').read_bytes()).hexdigest()[:16] or not relay_up():return False
     if read_job().get('state') in ('claimed',):return False
     ns=subprocess.run(['netstat','-ano','-p','TCP'],capture_output=True,text=True,timeout=10).stdout
     pids={l.split()[-1] for l in ns.splitlines() if f'127.0.0.1:{PORT} ' in l and 'LISTENING' in l}
@@ -53,18 +61,30 @@ def ensure_relay(wait=8):
     """True when the relay answers. Starts it (hidden, detached, outlives this script) if needed;
     restarts it when it runs an older relay.py."""
     try:restart_if_old()
-    except Exception:pass
+    except Exception as e:log_bridge("relay-restart",e)
     if relay_up():return True
+    try:
+        connection=socket.create_connection(('127.0.0.1',PORT),timeout=0.3)
+    except OSError:
+        pass
+    else:
+        connection.close()
+        log_bridge("relay-start","Loopback port is occupied by a listener that did not authenticate")
+        return False
     exe=Path(sys.executable);w=exe.with_name('pythonw.exe')
     STATE.mkdir(exist_ok=True)
-    log=open(STATE/'relay.log','a',encoding='utf-8')
     flags=getattr(subprocess,'DETACHED_PROCESS',0)|getattr(subprocess,'CREATE_NEW_PROCESS_GROUP',0)
-    try:subprocess.Popen([str(w if w.exists() else exe),'-B',str(ROOT/'relay.py')],cwd=str(ROOT),stdout=log,stderr=log,stdin=subprocess.DEVNULL,creationflags=flags,close_fds=True)
-    except OSError:return False
+    try:
+        with (STATE/'relay.log').open('a',encoding='utf-8') as log:
+            subprocess.Popen([str(w if w.exists() else exe),'-B',str(ROOT/'relay.py')],cwd=str(ROOT),stdout=log,stderr=log,stdin=subprocess.DEVNULL,creationflags=flags,close_fds=True)
+    except OSError as e:
+        log_bridge("relay-start",e)
+        return False
     end=time.time()+wait
     while time.time()<end:
         time.sleep(0.5)
         if relay_up():return True
+    log_bridge("relay-start","Timed out waiting for authenticated health check")
     return False
 
 def read_job():
@@ -87,14 +107,13 @@ def _put(image,url,j,replaced=None):
     if u.scheme!='https' or u.netloc!='chatgpt.com' or not re.search(r'/c/[a-zA-Z0-9-]+$',u.path):raise ValueError('invalid bound chat')
     b=Path(image).read_bytes()
     if not b.startswith(bytes((0xff,0xd8))) or len(b)>8_000_000:raise ValueError('invalid preview')
-    j=dict(j,id=uuid.uuid4().hex,url='https://chatgpt.com'+u.path,state='pending',created=time.time())
+    j=dict(j,id=uuid.uuid4().hex,url='https://chatgpt.com'+u.path,state='pending',created=time.time(),image_sha256=hashlib.sha256(b).hexdigest())
     if replaced:j['replaced']=replaced
     STATE.mkdir(exist_ok=True)
     tmp=STATE/'preview.tmp';tmp.write_bytes(b);tmp.replace(STATE/'preview.jpg')
     tmp=STATE/'job.tmp';tmp.write_text(json.dumps(j,ensure_ascii=False),encoding='utf-8');tmp.replace(STATE/'job.json')
-    msg='queued one preview'+(' (replaced stuck delivery: %s)'%replaced['why'] if replaced else '')
-    if not ensure_relay():msg+='; WARNING relay not running and could not start: run tools/chrome_preview_bridge/start-relay.cmd (see preview_bridge_local/relay.log)'
-    return msg
+    log_bridge("queue",j['id'][:8]+" pending "+j.get('kind','review'))
+    return 'queued one preview'+(' (replaced stuck delivery: %s)'%replaced['why'] if replaced else '')
 
 def _free(old):
     """None when a new job may go out; else why not. A stuck old job is replaced."""
@@ -107,29 +126,71 @@ def _free(old):
 def queue_snap(image):
     """Whatever iClone shows now -> the bound chat. No story/part condition (user 2026-11-28: building a scene
     or testing must not hit story rules). Marked as a snapshot, never story QA evidence."""
-    url=binding().get('url','')
-    busy,replaced=_free(read_job())
-    if busy:return busy
-    if not url:return _hold(image,replaced)
-    return _put(image,url,{'kind':'snap','sleep':False},replaced)
-
-def _hold(image,replaced=None):
-    """No chat bound yet (user 2026-11-28: the plugin must send it, no second snap): keep the image as
-    'waiting_chat'. When GPT writes the chat code, handoff_bind() turns it into a pending job for that chat."""
     from bridge_binding import chat_code
     code=chat_code()
-    if not code:return 'skipped: Sleep is active; snap waits until Sleep stops'
+    with bridge_lock(STATE):
+        url=binding().get('url','')
+        busy,replaced=_free(read_job())
+        if busy:return busy
+        if not url:
+            if not code:return 'skipped: Sleep is active; snap waits until Sleep stops'
+            id=code.removeprefix('[iClone Handoff ').removesuffix(']')
+            if handoff_to_observe().get('id')!=id:return 'skipped: handoff changed during capture; retry snap'
+            message=_hold(image,id,code,replaced)
+        else:
+            message=_put(image,url,{'kind':'snap','sleep':False},replaced)
+    return relay_result(message)
+
+def _hold(image,id,code,replaced=None):
+    """No chat bound yet (user 2026-11-28: the plugin must send it, no second snap): keep the image as
+    'waiting_chat'. When GPT writes the chat code, handoff_bind() turns it into a pending job for that chat."""
     b=Path(image).read_bytes()
     if not b.startswith(bytes((0xff,0xd8))) or len(b)>8_000_000:raise ValueError('invalid preview')
-    j={'kind':'snap','sleep':False,'id':uuid.uuid4().hex,'url':'','state':'waiting_chat','created':time.time(),'handoff':code[16:-1]}
+    j={'kind':'snap','sleep':False,'id':uuid.uuid4().hex,'url':'','state':'waiting_chat','created':time.time(),
+       'handoff':id,'image_sha256':hashlib.sha256(b).hexdigest()}
     if replaced:j['replaced']=replaced
     STATE.mkdir(exist_ok=True)
     tmp=STATE/'preview.tmp';tmp.write_bytes(b);tmp.replace(STATE/'preview.jpg')
     tmp=STATE/'job.tmp';tmp.write_text(json.dumps(j,ensure_ascii=False),encoding='utf-8');tmp.replace(STATE/'job.json')
-    ensure_relay()
+    log_bridge("queue",j['id'][:8]+" waiting_chat snap")
     return 'waiting: write this line in your reply once, the plugin then sends the image to this chat by itself: '+code
 
+def queue_import_review(image, expected_url, import_id):
+    """Review a successful import in its already-confirmed chat. Never replaces unresolved work."""
+    from bridge_binding import conversation_url
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{8,80}", str(import_id)):
+        raise ValueError("invalid import receipt id")
+    target = conversation_url(expected_url)
+    with bridge_lock(STATE):
+        if binding().get("url") != target:
+            return "skipped: requested import review chat is not bound"
+        d = STATE / "import_review"
+        receipt = d / (str(import_id) + ".json")
+        if receipt.exists():
+            return "already queued for this import"
+        old = read_job()
+        if old.get("import_id") == import_id and old.get("url") == target:
+            return "already queued for this import"
+        if old.get("state") in ("waiting_chat", "pending", "claimed", "needs_review"):
+            return "skipped: previous preview is unresolved; kept original image"
+        result = _put(image, target, {"kind":"screen_review","sleep":False,"import_id":import_id})
+        d.mkdir(exist_ok=True)
+        tmp = receipt.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"job_id":read_job().get("id")}), encoding="utf-8")
+        tmp.replace(receipt)
+    return relay_result(result)
+
 def queue(image,story,part,kind="review"):
+    with bridge_lock(STATE):
+        message=_queue_story(image,story,part,kind)
+    return relay_result(message)
+
+def relay_result(message):
+    if message.startswith(('queued','waiting')) and not ensure_relay():
+        message+='\nWARNING relay not running; see preview_bridge_local/relay.log'
+    return message
+
+def _queue_story(image,story,part,kind):
     n=current();auth=binding();h=handoff_pending()
     if h and (h.get('mode')=='generic' or (h.get('story'),h.get('part'))==(story,str(part))):return 'skipped: waiting for new handoff chat to bind; queue fresh image after binding'
     if auth.get('part') and auth['part']!=str(part):return 'skipped: bound chat belongs to a different part'
@@ -155,6 +216,7 @@ def status_line():
     if st=='sent':return 'ส่งรูป: ✓ ถึงแชตแล้ว' if age<3600 else ''
     up=relay_up(0.3)
     if not up:return 'ส่งรูป: ⚠ relay ไม่ทำงาน — เปิด start-relay.cmd'
+    if st=='waiting_chat':return 'ส่งรูป: รอพบรหัส Handoff ในข้อความที่โพสต์ใน Chrome'
     d=str(j.get('diagnostic') or j.get('result') or '').replace('waiting: ','')
     why=next((v for k,v in WAIT_TH.items() if k in d),d[:40])
     if st=='needs_review':return 'ส่งรูป: ⚠ ไม่แน่ใจว่าส่งถึง (%s) — ตรวจแชต'%why

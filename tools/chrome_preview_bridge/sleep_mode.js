@@ -5,6 +5,7 @@ async function sleepLocal(){return (await chrome.storage.local.get(SLEEP_LOCAL))
 async function sleepStore(x){await chrome.storage.local.set({[SLEEP_LOCAL]:x})}
 async function sleepGoal(url,enabled){
  const s=await goalGet();if(s?.enabled&&s.url!==url)throw Error("another goal chat active");
+ const room=await goalGet(url);if(enabled&&room?.enabled&&room.mode!=="sleep")throw Error("Pause manual tracking in this same chat before starting Sleep Mode");
  const n=newSession(url,enabled);n.mode="sleep";await goalSet(n);
  if(enabled)await chrome.alarms.create(GOAL_ALARM,{periodInMinutes:.5});else await chrome.alarms.clear(GOAL_ALARM)
 }
@@ -114,7 +115,8 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
   if(m.action==="pause"){const s=await sleepApi("pause",{});const g=await goalGet();if(g?.enabled&&(g.url===s.url||g.url===s.old_url))await sleepGoal(g.url,false);return s}
   if(m.action==="start"){
    const url=await callerURL(sender);const g=await goalGet();
-   if(!url||g?.enabled&&g.url!==url)throw Error("pause other goal and select project chat");
+   if(!url||g?.enabled&&g.url!==url)throw Error("pause other Sleep chat and select project chat");
+   const room=await goalGet(url);if(room?.enabled&&room.mode!=="sleep")throw Error("พักการติดตามของห้องนี้ก่อนเปิด Sleep Mode");
    const ready=await sleepApi("status");if(!ready.ready)throw Error(ready.reason||"Preview runtime not ready");const s=await sleepApi("start",{url,confirmed:m.confirmed===true,scope:m.scope||"all"});await sleepStore({});
    if(g?.enabled)await sleepGoal(url,false);return s
   }
