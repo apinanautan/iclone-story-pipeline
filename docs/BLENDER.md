@@ -24,11 +24,12 @@ Blender อ่านไฟล์ .iMotion/.rlMotion ของ iClone ตรง�
 | อ่านจาก iClone | `python scripts/motion_blender.py actor <ชื่อนักแสดง> [fps]` ส่งงานให้ตัวรับงานใน iClone อ่านตำแหน่งและการหมุนของกระดูกหลัก 16 ชิ้น ทีละเฟรม แล้วพิมพ์ผลภาษาไทย | ✅ ท่อน6 แม่สื่อ: นงรักษ์และพิมพา 65 วินาที 1952 เฟรม ใช้ประมาณ 2 นาทีต่อคน ผ่านทั้งคู่ |
 | ภาพเดียว | Blender วาดหุ่นเส้นของเฟรมที่ถูกเตือน (ไม่มีเฟรมเตือนก็วาด ต้น/กลาง/ท้าย) ลงภาพเดียว `progress/motion_analysis/actor_*.png` แทนการแคปจอหลายภาพ | ✅ |
 | อ่าน FBX | `python scripts/motion_blender.py check <motion.fbx>` สำหรับ FBX จากคลังหรือจาก Blender (จับกระดูก CC_Base/Mixamo/ชื่อทั่วไปให้เอง) | ✅ ฟ้อนรำ.fbx 550 เฟรม 5 วินาที |
-| แก้ | แก้ท่าใน Blender บนโครงกระดูก CC ตัวเบส แล้ว export FBX จาก Blender (Blender export ได้ ไม่ติด license) | 🟡 |
+| สร้าง/แก้ | ใช้ `tools/motion_ai/trophy_pose_13/trophy_stand_CC.fbx` เป็นโครงกระดูก CC (101 กระดูก) ใส่คีย์ท่าใน Blender แล้ว export FBX พร้อมก๊อป `.fbxkey` และ `.3dxProfile` ไปด้วย | ✅ 2026-11-29 ท่าโบกมือ+พยักหน้า 4 วินาที: `check` ผ่าน ภาพจาก Blender เห็นมือยกและโบกจริง |
 | ส่งกลับ | นำเข้า FBX เข้า iClone ด้วย Import Motion (`tools/motion_ai/ic_imp2.ps1`, กด Convert All) ลงนักแสดงตัวเดิม เคยทำสำเร็จกับท่าถือถ้วยรางวัล (`tools/motion_ai/retarget.py`) | 🟡 ยังไม่ได้ทดลองรอบนี้ |
 | Data Link ส่งกลับแบบสด | Blender > Data Link > Send Animation Sequence ต้องส่งตัวละครจาก iClone ไปก่อน แต่ตอนนี้ติด license | ⬜ |
 
 ข้อควรรู้:
+- แบ่งหน้าที่ (ผู้ใช้ 2026-11-29): ตรวจโมชั่นที่ Blender เสมอ ภาพแคปจาก iClone ใช้ตรวจมุมกล้องเท่านั้น
 - ตรวจโมชั่นไม่ต้องใช้เสื้อผ้าหรือผม (ผู้ใช้ 2026-11-28): วิธี `actor` อ่านแค่กระดูกอยู่แล้ว ถ้าต้องโหลดตัวละครมาลองท่าใหม่หรือแก้ท่า ให้ใช้ตัวเบสเปล่าจาก Public Documents > Reallusion > Reallusion Templates > Actor > Character (โฟลเดอร์ Base, Motion Dummy, Mannequin หรือ CC4 Kevin/Camila/Susan)
 - เกณฑ์ตั้งต้นอยู่ใน `LIMITS` ของ `scripts/motion_blender.py`
 - ท่าที่ตั้งใจให้เดิน (เช่น ฟ้อนเดิน) จะถูกเตือนว่าตัวเลื่อน ต้องดูว่าตรงบทไหม ห้ามแก้ตามตัวเลขอย่างเดียว

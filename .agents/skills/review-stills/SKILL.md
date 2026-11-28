@@ -64,3 +64,6 @@ Follow docs/CINEMATIC_SLEEP.md and live Preview cards. New camera and evidence r
 
 ## Current save/render rule (2026-11-27)
 Switch -> frame zero -> native File > Save Project -> Render the current open scene. Do not reopen merely to test saving. If save cannot be verified and the user authorizes live rendering, use Ai-iclone do --render-live at Ready, then Ai-iclone do to Render. The save remains pending; verify video separately. Preserve the live scene and do not advance to another part until saved. Never use scripted project save or mark a failed save complete. This supersedes earlier mandatory reopen instructions.
+
+## ภาพนิ่งตรวจมุมกล้องเท่านั้น (ผู้ใช้ 2026-11-29)
+ภาพจาก iClone ใช้ดูมุมกล้อง เฟรม องค์ประกอบ และแสง ถ้าสงสัยเรื่องท่า (กระตุก ไถล สะบัด) ให้ตรวจด้วย `py -3 scripts/motion_blender.py actor <นักแสดง>` แทน ห้ามแคปเพิ่มเพื่อดูท่า
