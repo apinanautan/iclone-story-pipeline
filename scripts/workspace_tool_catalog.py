@@ -6,6 +6,11 @@ from tkinter import ttk, filedialog
 import tempfile
 import queue, threading, time
 
+try:
+    import workspace_portable_tools as portable
+except ImportError:
+    from scripts import workspace_portable_tools as portable
+
 ROOT=Path(__file__).resolve().parents[1]
 DINO=Path(os.environ.get("LOCALAPPDATA",Path.home()/"AppData/Local"))/"MyComp Bot"
 GP="tools/garment_pipeline/"
@@ -116,7 +121,7 @@ FORMFRAME_DISCOVERY=frozenset(("tool","schema","--help","-h","--version"))
 CONTROL=frozenset(("status","version","manual","rules","steps","list","list_tools","help","diagnostics","job-status","job-list","job-wait","job-cancel","wait","logs","result","describe","plugins","presets","schema"))
 
 def formframe_executable(root):
-    return Path(root).parent/"GitHub/FormFrame/bin/formframe.exe"
+    return portable.formframe_root(root)/"bin/formframe.exe"
 
 def formframe_row(root):
     exe=formframe_executable(root)
@@ -257,7 +262,7 @@ def classify_shell_job(root,dino,exe,args,cwd=None,dry=False,help_only=False):
     """Match only verified canonical routes; return static identifiers, never argv."""
     if not isinstance(args,(list,tuple)):return {}
     args=[v if isinstance(v,str) else "" for v in args]
-    root=Path(root);dino=Path(dino);cc=root.parent/"CC5 Characters"
+    root=Path(root);dino=Path(dino);cc=portable.cc5_root(root)
     path=_norm_path(exe,cwd)
     if not path:return {}
     def same(p):return path==_norm_path(str(p))
@@ -582,7 +587,7 @@ def filter_catalog_rows(rows,query,build_on=False,build_group="ทั้งห�
     return filtered(rows,query)
 
 def index(root=ROOT,diagnostic=None,registry=None,dino=DINO):
-    root=Path(root).resolve();cc=root.parent/"CC5 Characters";rows=[];known=set()
+    root=Path(root).resolve();cc=portable.cc5_root(root);rows=[];known=set()
     if registry is None or not registry:
         try:
             from scripts import live_workspace as w
@@ -846,7 +851,7 @@ def index(root=ROOT,diagnostic=None,registry=None,dino=DINO):
                     row["receipt"]={"job_id":jid,"exit_code":0,"note":"historical invocation; not current source or QA proof"}
                     row["status"]="พบไฟล์ · เคยรัน exit 0"
     except (OSError,ValueError,sqlite3.Error):pass
-    return list({r["id"]:r for r in rows}.values())
+    return portable.augment(list({r["id"]:r for r in rows}.values()),root,dino)
 def filtered(rows,query):
     if query.strip().casefold() in ("ac9","a2","ac9-cloth"):
         return [r for r in rows if r["id"]=="ac9-cloth"]
@@ -1010,7 +1015,7 @@ def select_tools(root,task,app="both",limit=5):
             notes.append(label+" registry unavailable or uses unsupported registration format: "+type(err).__name__)
             return []
     story=registry(root,"iClone")
-    cc=root.parent/"CC5 Characters"
+    cc=portable.cc5_root(root)
     cc5=registry(cc,"CC5") if app in ("cc5","both") else []
     # Same catalogue as Studio Hub, but deliberately omit history/receipts:
     # past successful exit is not current capability or permission.
@@ -1060,7 +1065,7 @@ def prompt_routes(root,mode):
 def detail(r):
     return "\n".join([r["title"],"กลุ่ม: "+r["category"],"สถานะ: "+r["status"],"ต้นทาง: "+r["source"],"cwd: "+r["cwd"],r["purpose"],"",
         "คำสั่งตัวอย่าง — ยังไม่ได้รัน; แทนค่าจากงานจริงก่อนใช้",r["command"] or "ยังไม่มีคำสั่งพร้อมใช้",
-        "หลักฐาน: "+(json.dumps(r["receipt"],ensure_ascii=False) if r["receipt"] else "ยังไม่พบในรายการที่อ่าน ไม่ได้หมายความว่าใช้ไม่ได้")])
+        "หลักฐาน: "+(json.dumps(r["receipt"],ensure_ascii=False) if r["receipt"] else "ยังไม่พบในรายการที่อ่าน ไม่ได้หมายความว่าใช้ไม่ได้")]) + ("\n\n"+portable.setup_text(r) if r.get("installation") else "")
 
 
 def read_story_tool(root, args, tool="central_work_standard"):

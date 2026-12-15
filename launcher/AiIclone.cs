@@ -20,8 +20,8 @@ using System.Text.RegularExpressions;
 
 [assembly: System.Reflection.AssemblyTitle("Ai-iclone")]
 [assembly: System.Reflection.AssemblyProduct("Ai-iclone")]
-[assembly: System.Reflection.AssemblyVersion("1.8.11.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.8.11.0")]
+[assembly: System.Reflection.AssemblyVersion("1.8.12.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.8.12.0")]
 
 static class AiIclone
 {
@@ -200,8 +200,10 @@ static class AiIclone
             catch (Exception e) { Log("cannot start pyw - install Python 3 from python.org (" + e.Message + ")"); return 1; }
         }
         SetConsoleOutputCP(65001);
-        var sbArgs = new StringBuilder("-3 " + Quote(Path.Combine(app, "scripts", "ai_iclone.py")));
-        foreach (var a in args) sbArgs.Append(' ').Append(Quote(a));
+        bool catalog = args.Length > 0 && args[0].Equals("tools", StringComparison.OrdinalIgnoreCase);
+        var sbArgs = new StringBuilder("-3 " + Quote(Path.Combine(app, "scripts", catalog ? "workspace_tool_catalog.py" : "ai_iclone.py")));
+        if (catalog && args.Length == 1) sbArgs.Append(" list");
+        for (int i = catalog ? 1 : 0; i < args.Length; i++) sbArgs.Append(' ').Append(Quote(args[i]));
         var psi = new ProcessStartInfo("py", sbArgs.ToString()) { UseShellExecute = false, WorkingDirectory = app };
         psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
         psi.EnvironmentVariables["AI_ICLONE_EXE"] = Process.GetCurrentProcess().MainModule.FileName;

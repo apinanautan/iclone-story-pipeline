@@ -186,7 +186,7 @@ def build_catalog_prompt(mode, selected, *, cc5_root=None):
         "รายงานสั้น ๆ: ขั้น | เครื่องมือ | ผลจริง | หลักฐานหรือจุดติด",
     ]
     if is_cc5:
-        guide.extend(cc5_prompt_standard_sections(Path(cc5_root) if cc5_root is not None else ROOT.parent / "CC5 Characters"))
+        guide.extend(cc5_prompt_standard_sections(Path(cc5_root) if cc5_root is not None else tool_catalog.portable.cc5_root(ROOT)))
     return tool_catalog.portable_text(ROOT,"\n".join(guide))
 
 
@@ -368,7 +368,7 @@ def build_workspace_prompt(root,mode,selected):
     """No UI or writes. Full source brief plus task-specific catalog, never silently truncate."""
     root=Path(root).resolve()
     if mode=="CC5":
-        catalog=build_catalog_prompt(mode,selected,cc5_root=root.parent/"CC5 Characters")
+        catalog=build_catalog_prompt(mode,selected,cc5_root=tool_catalog.portable.cc5_root(root))
         intake=("## เริ่มงาน CC5\nถามเฉพาะบท/ชื่อเรื่อง ตัวละคร และข้อมูลอายุหรือแบบที่ยังขาด แล้วค้นไฟล์ใน {DRIVE} จาก paths.local.json ของเครื่องจริง; ไม่ใช้เรื่องหรือตัวละครเก่าแทน. ถ้ามีงานที่ผู้ใช้เลือกแล้วให้ยึดขอบเขตนั้นและตรวจ Preview จริงก่อนทำ. ห้ามเดาหรือเลือกตัวแรกในรายการ.\n\n"
                 if not selected.get("story") or not selected.get("actor") else "")
         return tool_catalog.portable_text(root,_brief_owner(root).production_contract()+"\n\n"+intake+catalog+"\n\n"+tool_catalog.prompt_routes(root,mode))
@@ -810,7 +810,7 @@ def archive_registered_story(root,dino,mode,story):
     root=Path(root).resolve()
     if not isinstance(story,str) or not story or story.startswith("_") or story in (".","..") or any(x in story for x in '/\\:*?"<>|\x00'):
         raise ValueError("เลือกชื่อเรื่องจริงก่อนลบ")
-    base=root if mode=="iClone" else root.parent/"CC5 Characters" if mode=="CC5" else None
+    base=root if mode=="iClone" else tool_catalog.portable.cc5_root(root) if mode=="CC5" else None
     if base is None:raise ValueError("Unknown workflow")
     available=stories(root) if mode=="iClone" else [x[0] for x in cc5_stories(root)]
     if story not in available:raise ValueError("ไม่พบเรื่องในทะเบียนปัจจุบัน")
@@ -1119,7 +1119,7 @@ def cc5_image_profile(base, kind="face_uv"):
 
 
 def cc5_step_image_plan(root, story, actor, kind):
-    base = Path(root).parent / "CC5 Characters"
+    base = tool_catalog.portable.cc5_root(root)
     recipe = cc5_image_profile(base,kind)
     if recipe is None:
         return {"status":"profile_unavailable","no_submission":True}
@@ -1586,7 +1586,7 @@ def cc5_shorts_history_step(event):
 def cc5_checklist(root, story, actor=None):
     if not cc5_id(story):
         return {}, []
-    base = Path(root).parent / "CC5 Characters"
+    base = tool_catalog.portable.cc5_root(root)
     run = base / "runs" / story
     manifest = cc5_obj(base / "stories" / (story+".json"))
     brief = cc5_obj(run / "cast_brief.json")

@@ -1,0 +1,2456 @@
+{
+  "schema": 1,
+  "cc5_upstream_ref": "065849f594a7d4dc4dd1a2383cf16e157bc73c3a",
+  "tools": [
+    {
+      "id": "video-all-frame-review",
+      "title": "ตรวจวิดีโอทุกเฟรมหลัง Render",
+      "category": "QA",
+      "provider": "cc5-kit",
+      "relative": "scripts/review_video_motion.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "cc5-character-fbx",
+      "title": "สร้างตัวละคร · ตรวจ FBX ก่อนเริ่ม",
+      "category": "CC5",
+      "provider": "cc5-kit",
+      "relative": "docs/production/THAI_CHARACTER_MASTER.md",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "cc5-preview",
+      "title": "Preview / ขั้นจริง",
+      "category": "CC5",
+      "provider": "cc5-kit",
+      "relative": "Ai-cc5.cmd",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "cc5-bridge",
+      "title": "Python Bridge (ตรวจสถานะ)",
+      "category": "CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "cc5-repair",
+      "title": "ซ่อมฟิต / หลายท่า",
+      "category": "เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/cc5_garment_multi_pose.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "garment-qa",
+      "title": "Blender / CC5: ตรวจชุดรวมภาพเดียว",
+      "category": "QA",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/render_views.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "forma-mesh",
+      "title": "Forma: hard-surface และพร็อพ",
+      "category": "พร็อพ / ฉาก",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/bin/forma.exe",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "blender"
+      ]
+    },
+    {
+      "id": "mesh-quality",
+      "title": "ตรวจ Mesh",
+      "category": "QA",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/mesh_quality.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "fit",
+      "title": "ฟิต Mesh ตามร่าง",
+      "category": "เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/fit.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "smooth-push",
+      "title": "เกลี่ยผิวหลังดันออก",
+      "category": "เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/smooth_push.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "layer-push",
+      "title": "ตรวจ/ดันชั้นผ้า",
+      "category": "เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/push_layers.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "uv-layout",
+      "title": "UV แยกชิ้นพร้อมชื่อ",
+      "category": "UV เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/uv_layout_map.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "uv-split",
+      "title": "Base Color แยกตามช่องวัสดุ",
+      "category": "UV เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "Ai-cc5.cmd",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "uv-gpt",
+      "title": "ส่ง UV ที่ยืนยันแล้วให้ GPT",
+      "category": "UV เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/gpt_uv_edit.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "tidmunz"
+      ]
+    },
+    {
+      "id": "uv-apply",
+      "title": "ประกอบและเทียบ Texture",
+      "category": "UV เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/uv_apply.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "uv-upscale",
+      "title": "ขยาย UV เป็น 4K",
+      "category": "UV เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/ai_upscale_uv_4k.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "uv-finish",
+      "title": "คืนป้าย UV และตรวจ 4K",
+      "category": "UV เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/uv_finish_4k.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "uv-roundtrip",
+      "title": "แก้ UV layout ใน Blender",
+      "category": "UV / Blender",
+      "provider": "cc5-kit",
+      "relative": "Ai-cc5-uv.cmd",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "uv-texture",
+      "title": "แต่ง UV วัสดุจริงผ่าน AI",
+      "category": "UV Texture",
+      "provider": "cc5-kit",
+      "relative": "tools/edit_uv_via_tidmunz.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "tidmunz"
+      ]
+    },
+    {
+      "id": "face-uv-studio",
+      "title": "CC5 Studio: Face UV / Scalp",
+      "category": "UV Texture",
+      "provider": "cc5-kit",
+      "relative": "tools/edit_uv_via_tidmunz.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "tidmunz"
+      ]
+    },
+    {
+      "id": "seam-weld",
+      "title": "เชื่อมคู่ตะเข็บจริง",
+      "category": "รายละเอียดชุด",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/seam_finish.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "button-detect",
+      "title": "หาตำแหน่งและจำนวนกระดุมเดิม",
+      "category": "รายละเอียดชุด",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/buttons_detect.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "button-mesh",
+      "title": "กระดุม 3D / ขอบมน / รูร้อยด้าย",
+      "category": "รายละเอียดชุด",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/add_buttons.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "surface-bake",
+      "title": "เก็บความเรียบและ bake รายละเอียด",
+      "category": "รายละเอียดชุด",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/smooth_bake.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "fabric-bake",
+      "title": "Bake ผิวผ้าและรายละเอียดกระดุม",
+      "category": "รายละเอียดชุด",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/bake_fabric.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "fabric-pbr",
+      "title": "วัสดุผ้า PBR / Roughness",
+      "category": "รายละเอียดชุด",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/set_fabric_pbr.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "normal",
+      "title": "Normal / Bump · ตะเข็บ / กระเป๋า",
+      "category": "UV เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/texture_to_normal.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "blender-tools",
+      "title": "ทะเบียนเครื่องมือ Blender Studio",
+      "category": "Blender",
+      "provider": "cc5-kit",
+      "relative": "Ai-blender.cmd",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "blender"
+      ]
+    },
+    {
+      "id": "cc5-export",
+      "title": "ส่งออก iAvatar ที่อนุมัติ",
+      "category": "CC5",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/cc5_avatar_export.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "datalink",
+      "title": "CC5 ↔ Blender",
+      "category": "DataLink",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/cc5_studio_panel.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "ac9-cloth",
+      "title": "AC9",
+      "category": "เสื้อผ้า",
+      "provider": "hub",
+      "relative": "scripts/AC9.py",
+      "requires": [
+        "hub",
+        "angelo",
+        "ac9"
+      ]
+    },
+    {
+      "id": "bda-anchor",
+      "title": "BDA · Blender Design Anchor",
+      "category": "Blender / Mesh",
+      "provider": "bda",
+      "relative": "agent/scripts/bda_agent.py",
+      "requires": [
+        "bda",
+        "blender"
+      ]
+    },
+    {
+      "id": "rigfit-cpu",
+      "title": "RigFit · CPU Contact & Skin Weight",
+      "category": "เสื้อผ้า / Rig / Mesh",
+      "provider": "rigfit",
+      "relative": "source/docs/quickstart.md",
+      "requires": [
+        "rigfit",
+        "mycomp"
+      ]
+    },
+    {
+      "id": "formframe",
+      "title": "FormFrame · Renderless 3D QA",
+      "category": "3D / QA / Motion",
+      "provider": "formframe",
+      "relative": "README.md",
+      "requires": [
+        "formframe"
+      ]
+    },
+    {
+      "id": "angelo-look-match",
+      "title": "iClone Look Match",
+      "category": "แสง / สี",
+      "provider": "hub",
+      "relative": "scripts/angelo_lights_clone_iclone.py",
+      "requires": [
+        "hub",
+        "angelo"
+      ]
+    },
+    {
+      "id": "angelo-anatomy-check",
+      "title": "Anatomy Check · Angelo",
+      "category": "Motion",
+      "provider": "hub",
+      "relative": "scripts/angelo_anatomy_check.py",
+      "requires": [
+        "hub",
+        "angelo"
+      ]
+    },
+    {
+      "id": "angelo-camera-check",
+      "title": "Camera Check · Angelo",
+      "category": "กล้อง / QA",
+      "provider": "hub",
+      "relative": "scripts/angelo_camera_check.py",
+      "requires": [
+        "hub",
+        "angelo"
+      ]
+    },
+    {
+      "id": "mixamo-library",
+      "title": "Mixamo · ค้นหาและดาวน์โหลดโมชั่น FBX",
+      "category": "Motion",
+      "provider": "hub",
+      "relative": "scripts/mixamo_library.py",
+      "requires": [
+        "hub",
+        "mixamo"
+      ]
+    },
+    {
+      "id": "angelo-hand-contact",
+      "title": "Hand Contact · Angelo",
+      "category": "Motion",
+      "provider": "hub",
+      "relative": "scripts/angelo_native_hand_contact.py",
+      "requires": [
+        "hub",
+        "angelo"
+      ]
+    },
+    {
+      "id": "angelo-clip-motion",
+      "title": "คลิปวิดีโอ → โมชั่น · ExMR",
+      "category": "Angelo",
+      "provider": "hub",
+      "relative": "mcp_server/rgb_mocap_tools.py",
+      "requires": [
+        "hub",
+        "angelo",
+        "rgb-mocap"
+      ]
+    },
+    {
+      "id": "angelo-review-preview",
+      "title": "ทำวิดีโอพรีวิวสำหรับตรวจ",
+      "category": "Angelo",
+      "provider": "hub",
+      "relative": "scripts/angelo_review_preview.py",
+      "requires": [
+        "hub",
+        "angelo"
+      ]
+    },
+    {
+      "id": "angelo-render",
+      "title": "Angelo Render • AI / EEVEE V4",
+      "category": "Render",
+      "provider": "hub",
+      "relative": "scripts/angelo_render.py",
+      "requires": [
+        "hub",
+        "angelo"
+      ]
+    },
+    {
+      "id": "angelo-motion",
+      "title": "Angelo / Kimodo Motion",
+      "category": "Motion",
+      "provider": "hub",
+      "relative": "scripts/angelo_motion.py",
+      "requires": [
+        "hub",
+        "angelo"
+      ]
+    },
+    {
+      "id": "build-angelo-python",
+      "title": "Angelo Python · สร้างบ้าน / ห้อง / ห้าง",
+      "category": "Build · บ้าน / อาคาร",
+      "build_group": "บ้าน / อาคาร",
+      "provider": "angelo",
+      "relative": "Angelo.exe",
+      "requires": [
+        "angelo"
+      ]
+    },
+    {
+      "id": "build-geometry-nodes",
+      "title": "Geometry Nodes · กระจายต้นไม้และของซ้ำ",
+      "category": "Build · สวน / ภูมิทัศน์",
+      "build_group": "สวน / ภูมิทัศน์",
+      "provider": "angelo",
+      "relative": "Angelo.exe",
+      "requires": [
+        "angelo"
+      ]
+    },
+    {
+      "id": "build-forma",
+      "title": "Forma · พร็อพทรงแข็ง",
+      "category": "Build · พร็อพ / เฟอร์นิเจอร์",
+      "build_group": "พร็อพ / เฟอร์นิเจอร์",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/bin/forma.exe",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "blender"
+      ]
+    },
+    {
+      "id": "build-prop-qa",
+      "title": "FormFrame · ตรวจโมเดลและสเกล",
+      "category": "Build · วัสดุ / ตรวจงาน",
+      "build_group": "วัสดุ / ตรวจงาน",
+      "provider": "formframe",
+      "relative": "README.md",
+      "requires": [
+        "formframe"
+      ]
+    },
+    {
+      "id": "build-bda",
+      "title": "BDA · ตรวจและแก้พร็อพ",
+      "category": "Build · พร็อพ / เฟอร์นิเจอร์",
+      "build_group": "พร็อพ / เฟอร์นิเจอร์",
+      "provider": "bda",
+      "relative": "agent/scripts/bda_agent.py",
+      "requires": [
+        "bda",
+        "blender"
+      ]
+    },
+    {
+      "id": "build-lookmatch",
+      "title": "iClone Look Match · แสงต่อเนื่อง",
+      "category": "Build · วัสดุ / ตรวจงาน",
+      "build_group": "วัสดุ / ตรวจงาน",
+      "provider": "hub",
+      "relative": "scripts/angelo_lights_clone_iclone.py",
+      "requires": [
+        "hub",
+        "angelo"
+      ]
+    },
+    {
+      "id": "build-building-tools",
+      "title": "Building Tools",
+      "category": "Build · บ้าน / อาคาร",
+      "build_group": "บ้าน / อาคาร",
+      "provider": "website",
+      "url": "https://github.com/ranjian0/building_tools",
+      "requires": []
+    },
+    {
+      "id": "build-sverchok",
+      "title": "Sverchok",
+      "category": "Build · บ้าน / อาคาร",
+      "build_group": "บ้าน / อาคาร",
+      "provider": "website",
+      "url": "https://github.com/nortikin/sverchok",
+      "requires": []
+    },
+    {
+      "id": "build-sapling",
+      "title": "Sapling Tree Gen",
+      "category": "Build · สวน / ภูมิทัศน์",
+      "build_group": "สวน / ภูมิทัศน์",
+      "provider": "website",
+      "url": "https://extensions.blender.org/add-ons/sapling-tree-gen/",
+      "requires": []
+    },
+    {
+      "id": "build-infinigen",
+      "title": "Infinigen",
+      "category": "Build · สวน / ภูมิทัศน์",
+      "build_group": "สวน / ภูมิทัศน์",
+      "provider": "website",
+      "url": "https://github.com/princeton-vl/infinigen",
+      "requires": []
+    },
+    {
+      "id": "build-ambientcg",
+      "title": "ambientCG · วัสดุ PBR",
+      "category": "Build · วัสดุ / ตรวจงาน",
+      "build_group": "วัสดุ / ตรวจงาน",
+      "provider": "website",
+      "url": "https://ambientcg.com/",
+      "requires": []
+    },
+    {
+      "id": "mcp:story:iclone-pose-views",
+      "title": "ตรวจท่า 5 มุม · iClone",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "scripts/ic8_capture_pose_views.ps1",
+      "requires": [
+        "hub",
+        "python",
+        "iclone",
+        "story-bridge"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5call.py",
+      "title": "cc5call",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5call.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/comfy.py",
+      "title": "comfy",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/comfy.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/concept.py",
+      "title": "concept",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/concept.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/decimate.py",
+      "title": "decimate",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/decimate.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/fit_arms.py",
+      "title": "fit_arms",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/fit_arms.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/flow_evidence.py",
+      "title": "flow_evidence",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/flow_evidence.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/flow_preview.py",
+      "title": "flow_preview",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/flow_preview.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/flow_substeps.py",
+      "title": "flow_substeps",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/flow_substeps.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/garment_checklist.py",
+      "title": "garment_checklist",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/garment_checklist.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/hunyuan.py",
+      "title": "hunyuan",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/hunyuan.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/hunyuan_vb.py",
+      "title": "hunyuan_vb",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/hunyuan_vb.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/make_garment.py",
+      "title": "make_garment",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/make_garment.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/outfit_flow.py",
+      "title": "outfit_flow",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/outfit_flow.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/place.py",
+      "title": "place",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/place.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/place_lower.py",
+      "title": "place_lower",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/place_lower.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/prepare_weave.py",
+      "title": "prepare_weave",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/prepare_weave.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/qwen_edit.py",
+      "title": "qwen_edit",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/qwen_edit.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/snug_fit.py",
+      "title": "snug_fit",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/snug_fit.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/tidmunz_ref.py",
+      "title": "tidmunz_ref",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/tidmunz_ref.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "tidmunz"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/tightfit.py",
+      "title": "tightfit",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/tightfit.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/tile_texture.py",
+      "title": "tile_texture",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/tile_texture.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/trellis.py",
+      "title": "trellis",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/trellis.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/verify_labeled_base_color.py",
+      "title": "verify_labeled_base_color",
+      "category": "Python เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/verify_labeled_base_color.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/align_export.py",
+      "title": "align_export",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/align_export.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/common.py",
+      "title": "common",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/common.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/compare_raw.py",
+      "title": "compare_raw",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/compare_raw.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/inflate_push.py",
+      "title": "inflate_push",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/inflate_push.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/make_skirt.py",
+      "title": "make_skirt",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/make_skirt.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/make_weightmap.py",
+      "title": "make_weightmap",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/make_weightmap.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/push_layers.py",
+      "title": "push_layers",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/push_layers.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/qc_on_body.py",
+      "title": "qc_on_body",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/qc_on_body.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/qc_outfit.py",
+      "title": "qc_outfit",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/qc_outfit.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/quad_remesh.py",
+      "title": "quad_remesh",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/quad_remesh.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/quad_remesh2.py",
+      "title": "quad_remesh2",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/quad_remesh2.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/blender/render_body_ref.py",
+      "title": "render_body_ref",
+      "category": "Blender native",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/blender/render_body_ref.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python",
+        "blender"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/cc5util.py",
+      "title": "cc5util",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/cc5util.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/export_tpose.py",
+      "title": "export_tpose",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/export_tpose.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/fix_cloth.py",
+      "title": "fix_cloth",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/fix_cloth.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/front_view.py",
+      "title": "front_view",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/front_view.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/pose_arms.py",
+      "title": "pose_arms",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/pose_arms.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/prep_body.py",
+      "title": "prep_body",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/prep_body.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/probe_save.py",
+      "title": "probe_save",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/probe_save.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/read_labeled_base_color.py",
+      "title": "read_labeled_base_color",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/read_labeled_base_color.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/save_new.py",
+      "title": "save_new",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/save_new.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/set_body_morphs.py",
+      "title": "set_body_morphs",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/set_body_morphs.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/set_channel_tiling_ui.py",
+      "title": "set_channel_tiling_ui",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/set_channel_tiling_ui.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/set_physics.py",
+      "title": "set_physics",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/set_physics.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:tools/garment_pipeline/cc5/wear_placed.py",
+      "title": "wear_placed",
+      "category": "CC5 native เสื้อผ้า",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_pipeline/cc5/wear_placed.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5",
+        "cc5-garment-python"
+      ]
+    },
+    {
+      "id": "source:cc5_plugin/CC5Bridge/cc5_garment_checklist_ui.py",
+      "title": "cc5_garment_checklist_ui",
+      "category": "CC5 native",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/cc5_garment_checklist_ui.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:cc5_plugin/CC5Bridge/cc5_garment_fit_solver.py",
+      "title": "cc5_garment_fit_solver",
+      "category": "CC5 native",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/cc5_garment_fit_solver.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:cc5_plugin/CC5Bridge/cc5_garment_repair.py",
+      "title": "cc5_garment_repair",
+      "category": "CC5 native",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/cc5_garment_repair.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:cc5_plugin/CC5Bridge/cc5_sleeve_guide.py",
+      "title": "cc5_sleeve_guide",
+      "category": "CC5 native",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/cc5_sleeve_guide.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:cc5_plugin/CC5Bridge/load_cc5_studio.py",
+      "title": "load_cc5_studio",
+      "category": "CC5 native",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/load_cc5_studio.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:cc5_plugin/CC5Bridge/main.py",
+      "title": "main",
+      "category": "CC5 native",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/main.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:cc5_plugin/CC5Bridge/verify_cc5_studio.py",
+      "title": "verify_cc5_studio",
+      "category": "CC5 native",
+      "provider": "cc5-kit",
+      "relative": "cc5_plugin/CC5Bridge/verify_cc5_studio.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/ai_cc5.py",
+      "title": "ai_cc5",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/ai_cc5.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/ai_cc5_cloth3d.py",
+      "title": "ai_cc5_cloth3d",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/ai_cc5_cloth3d.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/ai_cc5_continue.py",
+      "title": "ai_cc5_continue",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/ai_cc5_continue.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/ai_cc5_progress.py",
+      "title": "ai_cc5_progress",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/ai_cc5_progress.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/ai_cc5_state.py",
+      "title": "ai_cc5_state",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/ai_cc5_state.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/ai_cc5_update.py",
+      "title": "ai_cc5_update",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/ai_cc5_update.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/base_chars.py",
+      "title": "base_chars",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/base_chars.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/build_gdrive_hair_catalog.py",
+      "title": "build_gdrive_hair_catalog",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/build_gdrive_hair_catalog.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/build_reallusion_custom_catalog.py",
+      "title": "build_reallusion_custom_catalog",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/build_reallusion_custom_catalog.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/build_story_catalog_10_per_sheet.py",
+      "title": "build_story_catalog_10_per_sheet",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/build_story_catalog_10_per_sheet.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/build_story_wardrobe_catalog.py",
+      "title": "build_story_wardrobe_catalog",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/build_story_wardrobe_catalog.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/build_wardrobe_db.py",
+      "title": "build_wardrobe_db",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/build_wardrobe_db.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/build_wardrobe_verified.py",
+      "title": "build_wardrobe_verified",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/build_wardrobe_verified.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/catalog_classify.py",
+      "title": "catalog_classify",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/catalog_classify.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/catalog_html.py",
+      "title": "catalog_html",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/catalog_html.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/catalog_prep.py",
+      "title": "catalog_prep",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/catalog_prep.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_build_queue.py",
+      "title": "cc5_build_queue",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_build_queue.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_culture_gate.py",
+      "title": "cc5_culture_gate",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_culture_gate.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_export_recovery.py",
+      "title": "cc5_export_recovery",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_export_recovery.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_face_queue.py",
+      "title": "cc5_face_queue",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_face_queue.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_production_flow.py",
+      "title": "cc5_production_flow",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_production_flow.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_production_preflight.py",
+      "title": "cc5_production_preflight",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_production_preflight.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_studio_route.py",
+      "title": "cc5_studio_route",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_studio_route.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_wait.py",
+      "title": "cc5_wait",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_wait.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_wardrobe_autoplan.py",
+      "title": "cc5_wardrobe_autoplan",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_wardrobe_autoplan.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/cc5_wardrobe_lock.py",
+      "title": "cc5_wardrobe_lock",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/cc5_wardrobe_lock.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/character_lookbook.py",
+      "title": "character_lookbook",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/character_lookbook.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/design_outfits.py",
+      "title": "design_outfits",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/design_outfits.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/dot_status_report.py",
+      "title": "dot_status_report",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/dot_status_report.py",
+      "upstream_verified": false,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/export_open.py",
+      "title": "export_open",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/export_open.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/fabric_onto_garment.py",
+      "title": "fabric_onto_garment",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/fabric_onto_garment.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/folder_sheets.py",
+      "title": "folder_sheets",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/folder_sheets.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/garment_3d.py",
+      "title": "garment_3d",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_3d.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/garment_3d_retry.py",
+      "title": "garment_3d_retry",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/garment_3d_retry.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/gen_fabrics.py",
+      "title": "gen_fabrics",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/gen_fabrics.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/gen_faces.py",
+      "title": "gen_faces",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/gen_faces.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/gen_garment_image.py",
+      "title": "gen_garment_image",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/gen_garment_image.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/hair_quality_gate.py",
+      "title": "hair_quality_gate",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/hair_quality_gate.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/hair_sheets.py",
+      "title": "hair_sheets",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/hair_sheets.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/install.py",
+      "title": "install",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/install.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/job_state.py",
+      "title": "job_state",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/job_state.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/job_tidy.py",
+      "title": "job_tidy",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/job_tidy.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/new_hair.py",
+      "title": "new_hair",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/new_hair.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/organize_story_folders.py",
+      "title": "organize_story_folders",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/organize_story_folders.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/paint_burn_scar.py",
+      "title": "paint_burn_scar",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/paint_burn_scar.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/paint_garment.py",
+      "title": "paint_garment",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/paint_garment.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/plan.py",
+      "title": "plan",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/plan.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/progress.py",
+      "title": "progress",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/progress.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/progress_widget.py",
+      "title": "progress_widget",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/progress_widget.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/prop_3d.py",
+      "title": "prop_3d",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/prop_3d.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/push_to_drive.py",
+      "title": "push_to_drive",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/push_to_drive.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/redress.py",
+      "title": "redress",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/redress.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/rehair_story.py",
+      "title": "rehair_story",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/rehair_story.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/render_adult_rest.py",
+      "title": "render_adult_rest",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/render_adult_rest.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/render_list.py",
+      "title": "render_list",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/render_list.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/render_queue.py",
+      "title": "render_queue",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/render_queue.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/scar_overlay.py",
+      "title": "scar_overlay",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/scar_overlay.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/search_hair_catalog.py",
+      "title": "search_hair_catalog",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/search_hair_catalog.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/smooth_kid.py",
+      "title": "smooth_kid",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/smooth_kid.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/start_cc5.py",
+      "title": "start_cc5",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/start_cc5.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/try_garment.py",
+      "title": "try_garment",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/try_garment.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/upload_3_verified_avatars_only_to_drive.py",
+      "title": "upload_3_verified_avatars_only_to_drive",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/upload_3_verified_avatars_only_to_drive.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/villager_outfit.py",
+      "title": "villager_outfit",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/villager_outfit.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "source:tools/wardrobe_find.py",
+      "title": "wardrobe_find",
+      "category": "Python CC5",
+      "provider": "cc5-kit",
+      "relative": "tools/wardrobe_find.py",
+      "upstream_verified": true,
+      "requires": [
+        "cc5-kit",
+        "cc5"
+      ]
+    },
+    {
+      "id": "mcp:story:studio_tool_select",
+      "title": "studio_tool_select",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:studio_shortcuts",
+      "title": "studio_shortcuts",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:angelo_render",
+      "title": "angelo_render",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:log",
+      "title": "log",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:status",
+      "title": "status",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:steps",
+      "title": "steps",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:rules",
+      "title": "rules",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:do_next_step",
+      "title": "do_next_step",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:use_part",
+      "title": "use_part",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:new_story",
+      "title": "new_story",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:set_range",
+      "title": "set_range",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:approve",
+      "title": "approve",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:clean_temp_files",
+      "title": "clean_temp_files",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:version",
+      "title": "version",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:plugin_capabilities",
+      "title": "plugin_capabilities",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:central_work_standard",
+      "title": "central_work_standard",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:selection-anchor",
+      "title": "Selection Anchor · จับจุดจากของที่เลือกใน iClone",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/openplugin/live_standard.py",
+      "requires": [
+        "hub",
+        "python",
+        "iclone",
+        "story-bridge"
+      ]
+    },
+    {
+      "id": "mcp:story:merge-scene",
+      "title": "Merge Scene · รวมฉาก iClone",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/openplugin/live_standard.py",
+      "requires": [
+        "hub",
+        "python",
+        "iclone",
+        "story-bridge"
+      ]
+    },
+    {
+      "id": "mcp:story:actor-placement",
+      "title": "Actor Placement · วางและย้ายตัวละคร",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/openplugin/live_standard.py",
+      "requires": [
+        "hub",
+        "python",
+        "iclone",
+        "story-bridge"
+      ]
+    },
+    {
+      "id": "mcp:story:rgb_mocap",
+      "title": "rgb_mocap",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python",
+        "rgb-mocap"
+      ]
+    },
+    {
+      "id": "mcp:story:scene_command",
+      "title": "scene_command",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python",
+        "iclone",
+        "story-bridge"
+      ]
+    },
+    {
+      "id": "mcp:story:actor-pose",
+      "title": "Actor Pose · แก้ท่าด้วย Python",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/openplugin/story_command_bridge.py",
+      "requires": [
+        "hub",
+        "python",
+        "iclone",
+        "story-bridge"
+      ]
+    },
+    {
+      "id": "mcp:story:camera-motion",
+      "title": "Camera Motion · ขยับกล้องด้วย Python",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/openplugin/story_command_bridge.py",
+      "requires": [
+        "hub",
+        "python",
+        "iclone",
+        "story-bridge"
+      ]
+    },
+    {
+      "id": "mcp:story:skill_info",
+      "title": "skill_info",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:snap_current",
+      "title": "snap_current",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python",
+        "iclone",
+        "story-bridge"
+      ]
+    },
+    {
+      "id": "mcp:story:storyboard_sketch_generate",
+      "title": "storyboard_sketch_generate",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    }
+  ]
+}

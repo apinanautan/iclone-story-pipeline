@@ -259,3 +259,20 @@ Goal, production mutation, render or model runner.
 - `angelo_anatomy_check.audit` และ `angelo_camera_check.audit` ส่งเหตุการณ์เริ่มและผลจริงเข้า Activity เดิมของ Studio Hub แม้เรียกโดยตรงจาก Python/Angelo โดยไม่ต้องกดปุ่มหรือเปิดหน้าต่าง
 - ตรวจกล้องด้วย `angelo-camera-check` ใน Tools Catalog หรือเรียก `scripts/angelo_camera_check.py` ผ่าน Angelo CLI; เลือกฉากจริง, `--actor`, `--camera-count`, `--max-lens` ตามขอบเขตงาน. เช็กภาพจริงแยกจากการตรวจโครงและจุดหัวในเฟรม
 - รายงานว่าเสร็จเมื่อได้ผลตรวจจากเครื่องมือเท่านั้น. ถ้าตรวจพบปัญหา แสดงผลไม่ผ่าน ไม่เขียนสถานะสำเร็จล่วงหน้า. ใช้คุณสมบัติฉาก `Studio Hub camera QA` ระบุการตรวจเดิมก่อนพรีวิว/เรนเดอร์
+
+## ลง Studio Hub ใน Windows เครื่องใหม่ (v1.8.12)
+
+1. โหลด Windows ZIP ครบชุดจาก [GitHub Releases](https://github.com/apinanautan/iclone-story-pipeline/releases) แล้วแตกในโฟลเดอร์ใหม่ อย่าลบโปรเจกต์หรือค่าตั้งเดิมเพื่อทดลองติดตั้ง
+2. ติดตั้ง [Python 3 สำหรับ Windows](https://www.python.org/downloads/windows/) พร้อม Tcl/Tk จากนั้นเปิดเทอร์มินัลในโฟลเดอร์ที่แตก แล้วรัน `py -3 -m pip install -r requirements-studio-hub.txt`
+3. เปิด `Ai-iclone.exe window` แล้วไปที่ **Tools** เลือกเครื่องมือเพื่อดู **ติดตั้ง / ใช้บนเครื่องใหม่**: ต้นทาง โปรแกรมที่ต้องมี วิธีตั้งค่า ตำแหน่งที่ตรวจ และคำสั่งของเครื่องที่เปิดอยู่ (ถ้าพบคำสั่งที่รับรองแล้ว) ใช้ **เปิดต้นทาง** เพื่อดูแหล่งดาวน์โหลด หรือจากเทอร์มินัลใช้ `Ai-iclone.exe tools show ac9` / `Ai-iclone.exe tools search motion`
+4. ลงเฉพาะตัวที่ต้องใช้ตามคู่มือของเจ้าของโปรแกรม แล้วกดรีเฟรชรายการ Studio Hub ไม่ดาวน์โหลดโมเดล ไม่รันตัวติดตั้งจากรายการ และไม่เปลี่ยนบัญชีให้อัตโนมัติ
+
+ทะเบียนพื้นฐาน 200 รายการอยู่ใน `data/studio_tool_routes.json` และอ่านได้แม้ยังไม่ลงโปรแกรมเสริม; รายการที่ตรวจพบเพิ่มเติมจากเครื่องจะแสดงตามเดิม โปรแกรมเชิงพาณิชย์ ส่วนเสริม โมเดล บัญชี และไฟล์งานไม่รวมใน ZIP การขึ้นว่า **พบไฟล์** ไม่เท่ากับเชื่อมต่อหรือทดสอบงานจริงผ่าน
+
+- **CC5 Character Kit:** ใช้ [repo ของชุดเครื่องมือ](https://github.com/apinanautan/cc5-character-kit) แยกจาก CC5 ของ Reallusion วางไว้ที่ Documents/CC5 Characters หรือกำหนด `STUDIO_HUB_CC5_ROOT` เป็นโฟลเดอร์จริง ซึ่งโปรแกรมจะตรวจหาไฟล์และ runtime ตามชนิดเครื่องมือ ลิงก์รายไฟล์ยึด commit ที่เช็กแล้ว รายการที่ไม่พบใน repo รุ่นนั้นแสดงว่า **ต้องใช้แพ็กต้นฉบับ** ไม่ชี้ไปลิงก์ดาวน์โหลดที่ใช้ไม่ได้
+- **Angelo / AC9:** โหลด [Angelo](https://angelo.studio/download) กับ [ส่วนเสริม AC9](https://openfashion-labs.github.io/ac9_cloth_sim/) แยกกัน ถ้าติดตั้ง Angelo นอกตำแหน่งปกติ ตั้ง `ANGELO_EXE` เป็นไฟล์โปรแกรมจริง
+- **FormFrame:** ลงจาก [FormFrame](https://github.com/sungkue/FormFrame) ที่ Documents/GitHub/FormFrame หรือกำหนด `STUDIO_HUB_FORMFRAME_ROOT` ให้ชี้โฟลเดอร์ที่มี `bin/formframe.exe`
+- **RGB MoCap:** ติดตั้ง [ToyXYZ RGB MoCap](https://github.com/toyxyz/toyxyz_RGBMocap) และชุดโมเดลตามคู่มือ; ตัวเชื่อม Windows เดิมตรวจที่ C:/RGBMoCap โมเดลที่เก็บสำหรับ Colab ไม่ใช่ runtime ของ Windows
+- **iClone / CC5, Dino, Tidmunz, Mixamo และบริการเสริม:** ลงและตั้งสิทธิ์ของเครื่องนั้นแยกกันตามหน้ารายละเอียด ไม่ต้องคัดลอกบัญชีหรือคีย์จากเครื่องต้นฉบับ เครื่องมือบางส่วนต้องใช้ปลั๊กอิน/สิทธิ์เฉพาะจึงจะเปิดงานจริงได้
+
+ข้อจำกัดที่ตรวจแล้ว: ในทะเบียน CC5 Kit พบซอร์สในรุ่น GitHub ที่อ้างอิง 111 จาก 150 รายการ; อีก 39 รายการยังไม่มีไฟล์ชื่อและพาธเดียวกันในรุ่นนั้น รายการเหล่านี้อาจใช้ไฟล์ร่วมกัน และไม่ควรถือว่าติดตั้งครบจนกว่าจะได้แพ็กต้นฉบับและทดสอบงานจริง
