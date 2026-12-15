@@ -397,8 +397,11 @@
       "relative": "scripts/AC9.py",
       "requires": [
         "hub",
+        "python",
         "angelo",
-        "ac9"
+        "ac9",
+        "cc5-kit",
+        "cc5"
       ]
     },
     {
@@ -2181,7 +2184,8 @@
       "relative": "mcp_server/server.py",
       "requires": [
         "hub",
-        "python"
+        "python",
+        "angelo"
       ]
     },
     {
@@ -2324,7 +2328,9 @@
       "relative": "mcp_server/server.py",
       "requires": [
         "hub",
-        "python"
+        "python",
+        "iclone",
+        "story-bridge"
       ]
     },
     {

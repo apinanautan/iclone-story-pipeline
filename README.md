@@ -83,4 +83,4 @@ py -3 "%USERPROFILE%\Documents\iClone Story Pipeline\mcp_server\server.py" --cli
 If a pending `.py` job exists at startup, the auto-loader **refuses to start** until the queue is manually reviewed; it does not silently run old jobs. A dangerous stale `clr.py` containing the known `.rlDikPreset` crash-inducing call was preserved under `.unsafe-hold-20261107` during this installation. Do not run it. The read-only scene probe subsequently completed successfully, confirming the watcher and RLPy bridge were operational. The auto-loader installer still needs user-approved UAC because the current remote shell cannot write to Program Files.
 
 ### ติดตั้ง Studio Hub บนเครื่องใหม่
-ดู [คู่มือติดตั้งและตรวจเครื่องมือ](docs/LIVE_WORKSPACE.md#ลง-studio-hub-ใน-windows-เครื่องใหม่-v1812) ใน Studio Hub เปิดแท็บ **Tools** เพื่อดูต้นทาง โปรแกรมที่ต้องใช้ และสิ่งที่เครื่องยังขาดก่อนใช้งาน
+ดู [คู่มือติดตั้งและตรวจเครื่องมือ](docs/LIVE_WORKSPACE.md#ลง-studio-hub-ใน-windows-เครื่องใหม่-v1813) ใน Studio Hub เปิดแท็บ **Tools** เพื่อดูต้นทาง โปรแกรมที่ต้องใช้ และสิ่งที่เครื่องยังขาดก่อนใช้งาน

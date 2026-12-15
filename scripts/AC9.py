@@ -7,12 +7,13 @@ import sys
 import uuid
 
 if __package__:
-    from . import workspace_angelo_activity as activity
+    from . import workspace_angelo_activity as activity, workspace_portable_tools as portable
 else:
     import workspace_angelo_activity as activity
+    import workspace_portable_tools as portable
 
 ROOT = Path(__file__).resolve().parents[1]
-CC = ROOT.parent / "CC5 Characters"
+CC = portable.cc5_root(ROOT)
 GP = CC / "tools/garment_pipeline"
 OWNER = [sys.executable, str(CC/"tools/ai_cc5.py"), "garment"]
 ENV = dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
@@ -57,7 +58,7 @@ DETAILS = {
     "delivery_render":"ตรวจภาพจริงหน้า ข้าง หลัง เฉียง ท่า T และเคลื่อนไหว คืนกล้องหน้า รออนุมัติตาม Preview",
 }
 HELP = """AC9 · Studio Hub → Ai-cc5 Preview
-python scripts/AC9.py next | checklist | status | cmd N
+python scripts/AC9.py setup | next | checklist | status | cmd N
 python scripts/AC9.py init --source FILE --age YEARS [--keep-bottom CLOTH]
 python scripts/AC9.py --label LABEL start N | run | done N --note TEXT | fail N --note TEXT | skip N --note TEXT
 python scripts/AC9.py --label LABEL angelo <script.py in current run>
@@ -67,6 +68,9 @@ python scripts/AC9.py audit
 
 
 def current():
+    owner_script = Path(OWNER[1])
+    if not CC.is_dir() or not owner_script.is_file():
+        raise ValueError(f"ไม่พบ Ai-CC5 Preview ที่ {owner_script} — ใช้ python scripts/AC9.py setup และตั้ง STUDIO_HUB_CC5_ROOT ให้ตรงกับ CC5 Character Kit")
     result = subprocess.run(OWNER+["checklist","--json"],cwd=CC,env=ENV,
                             capture_output=True,encoding="utf-8",timeout=90)
     if result.returncode:
@@ -119,6 +123,11 @@ def main(argv):
     args = list(argv or ["next"])
     if args[0] in ("--help","help","-h"):
         print(HELP)
+        return 0
+    if args == ["setup"]:
+        dino = portable.roots(ROOT, Path(os.environ.get("LOCALAPPDATA", Path.home()/"AppData/Local"))/"MyComp Bot")["mycomp"]
+        route = next(r for r in portable.augment([], ROOT, dino) if r["id"] == "ac9-cloth")
+        print(portable.setup_text(route))
         return 0
     label = None
     if args[0]=="--label":

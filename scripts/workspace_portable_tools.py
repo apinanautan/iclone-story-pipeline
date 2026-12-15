@@ -9,6 +9,28 @@ from functools import lru_cache
 HUB_RELEASE = "https://github.com/apinanautan/iclone-story-pipeline/releases"
 CC5_SOURCE = "https://github.com/apinanautan/cc5-character-kit"
 CC5_INSTALL = CC5_SOURCE + "#readme"
+QUICKSTART = {
+    "ac9-cloth": (
+        "1. ลง Angelo + AC9 Cloth Sim และกด Install Runtime ใน Preferences. ฝั่งตัวละครต้องมี CC5 และ CC5 Character Kit",
+        "2. เปิดตัวละครใน CC5 ให้ตรงใบงาน วัดตัวและจัด T-pose; เตรียมแพตเทิร์น 2D และคู่ตะเข็บ",
+        "3. เข้า AC9 ใน Angelo: จัดชิ้นผ้ารอบตัว → เย็บและจำลอง → เช็กคอ รักแร้ และชายเสื้อหน้า/ข้าง/หลัง",
+        "4. เมื่อทรงผ่าน ค่อยทำ UV/ผิวผ้า ส่งกลับ CC5 ถ่ายน้ำหนัก และเช็กแขนลง/งอแขนก่อนส่ง",
+        "เช็กการตั้งค่าโดยไม่เปิดฉาก: py -3 scripts/AC9.py setup | หลังลง Kit แล้ว: py -3 scripts/AC9.py checklist",
+    ),
+    "cc5-preview": ("ติดตั้ง Kit และเปิดตัวละครใน CC5 ก่อน จากโฟลเดอร์ Kit ใช้ Ai-cc5.cmd preview จากนั้นใช้ Ai-cc5.cmd garment next --json เพื่ออ่านขั้นต่อไป",),
+    "cc5-character-fbx": ("ใช้ปุ่มสร้างตัวละคร / ตรวจ FBX ใน CC5 Studio ก่อนเลือกฐานและ Morph; จบด้วยส่ง FBX จริงแล้วเปิดตรวจใน Angelo อย่านับ iAvatar เป็นการผ่าน",),
+    "angelo-clip-motion": ("ใช้คลิปคนเดียว เห็นตัวและมือ เริ่มด้วย dry-run ตรวจโมเดลกับ runtime แล้วค่อยสร้าง FBX; เปิดดูท่าจริงก่อนนำเข้า iClone",),
+    "mcp:story:rgb_mocap": ("ตรวจว่าเครื่องมี RGB MoCap และโมเดล Windows ก่อน ใช้คลิปที่เห็นตัวชัด กำหนดช่วงเฟรม แล้วตรวจ FBX กับ rig เป้าหมาย",),
+    "angelo-motion": ("เริ่มจาก --help และตรวจ runtime/โมเดลใน Angelo เขียนท่ากับระยะเวลาให้ชัด สร้าง FBX หรือใช้ผลเดิม แล้วเช็กเท้าและมือก่อนนำเข้า",),
+    "angelo-anatomy-check": ("ระบุไฟล์ .blend กับตัวละครหรือช็อตจริง ใช้ผลตรวจชี้เฟรมที่ต้องเปิดดู ไม่แทนการตรวจด้วยภาพ",),
+    "angelo-render": ("เปิดหรือผูกไฟล์ .blend ให้ตรงงาน ตรวจกล้อง แสง และช่วงเฟรม แล้วเริ่มเรนเดอร์เมื่อได้รับอนุญาต",),
+    "formframe": ("หลังลง FormFrame ให้เปิด tool index --json แล้วเลือก inspect สำหรับ GLB/glTF เพื่อดูขนาด โครงกระดูก และ bounds โดยไม่เรนเดอร์",),
+    "rigfit-cpu": ("เปิดคู่มือจากแพ็ก RigFit ที่ติดตั้งจริง; ใช้ plugins ตรวจ backend ก่อน แล้วค่อยฟิตจาก assembly และตรวจผลบนสำเนา",),
+    "bda-anchor": ("ใน Blender เลือกชิ้นหรือจุดจริง ส่งผ่าน Blender Design Anchor และตรวจ session/model ตรงกับฉากก่อนรับไปแก้",),
+    "mixamo-library": ("ลงชื่อเข้า Mixamo บนโปรไฟล์ที่ได้รับอนุญาต ค้นชื่อท่าให้ตรง แสดงตัวอย่างก่อนดาวน์โหลด FBX แล้วค่อย retarget",),
+    "mcp:story:central_work_standard": ("เริ่มจาก action=resume พร้อมชื่อเรื่องและเลขท่อนจริง ถ้าจะตรวจขั้นหรือเช็กฉากอย่ากดเรนเดอร์หรือข้ามสถานะอนุมัติ",),
+    "mcp:story:studio_tool_select": ("ระบุ task เป็นงานจริง และเลือก app=cc5 หรือ iclone; ผลเป็นรายการแนะนำเท่านั้น ไม่รันเครื่องมือให้เอง",),
+}
 PROVIDERS = {
     "hub": ("Studio Hub", HUB_RELEASE, "Included in the Studio Hub release; extract the complete Windows ZIP."),
     "python": ("Python 3 + Tk", "https://www.python.org/downloads/windows/", "Install Python with Tcl/Tk, then run py -3 -m pip install -r requirements-studio-hub.txt in Studio Hub."),
@@ -18,8 +40,8 @@ PROVIDERS = {
     "iclone": ("Reallusion iClone 8", "https://www.reallusion.com/iclone/download.html", "Install the supported iClone 8 version from Reallusion Hub using your own licence."),
     "story-bridge": ("iClone Story Tools bridge", "https://github.com/apinanautan/iclone-story-pipeline#readme", "Configure the supported iClone plug-in and Story Tools from the README. A source file does not establish a live link."),
     "angelo": ("Angelo", "https://angelo.studio/download", "Install Angelo for Windows. For a non-default path set ANGELO_EXE to the installed Angelo.exe."),
-    "ac9": ("AC9 Cloth Sim", "https://openfashion-labs.github.io/ac9_cloth_sim/", "Install the AC9 extension in the Angelo profile and enable it. Use the AC9 workflow; do not run it just to check setup."),
-    "blender": ("Blender", "https://www.blender.org/download/", "Install a version supported by the add-on. Follow the add-on's own setup instructions."),
+    "ac9": ("AC9 Cloth Sim", "https://openfashion-labs.github.io/ac9_cloth_sim/install/", "ลงและเปิด AC9 ใน Angelo แล้วไป Preferences > Add-ons > AC9 Cloth Sim > Install Runtime; manifest อย่างเดียวไม่ยืนยันว่า solver พร้อม"),
+    "blender": ("Blender", "https://download.blender.org/release/", "Install a version supported by the add-on. Follow the add-on's own setup instructions."),
     "bda": ("Blender Design Anchor", "", "Use the original Blender Design Anchor extension from its owner. No public download has been verified for this extension."),
     "formframe": ("FormFrame", "https://github.com/sungkue/FormFrame", "Install/build from the upstream README. Default is Documents/GitHub/FormFrame; or set STUDIO_HUB_FORMFRAME_ROOT. The Hub uses bin/formframe.exe."),
     "rgb-mocap": ("ToyXYZ RGB MoCap", "https://github.com/toyxyz/toyxyz_RGBMocap", "Follow ToyXYZ installation and model instructions. The existing Windows adapter expects C:/RGBMoCap; a Colab model folder alone is not a local runtime."),
@@ -169,8 +191,14 @@ def augment(rows, root, dino):
                 source_note = "ไม่พบไฟล์นี้ใน GitHub รุ่นที่ตรวจ: ต้องมีแพ็กเครื่องมือต้นฉบับที่มีสิทธิ์ หรือให้เจ้าของเผยแพร่รุ่นที่ตรงกันก่อน"
         elif provider == "hub":
             url = "https://github.com/apinanautan/iclone-story-pipeline/blob/main/" + entry["relative"]
-        row["installation"] = {"provider": name, "source_url": url, "setup": provider_setup,
-                               "dependencies": deps, "source_note": source_note}
+        setup_owner = {"ac9-cloth":"ac9","angelo-clip-motion":"rgb-mocap",
+                       "mcp:story:rgb_mocap":"rgb-mocap","mixamo-library":"mixamo",
+                       "mcp:story:central_work_standard":"story-bridge"}.get(ident)
+        if not setup_owner and ident.startswith("angelo-"):
+            setup_owner = "angelo"
+        install_url = PROVIDERS[setup_owner][1] if setup_owner else provider_url or url
+        row["installation"] = {"provider": name, "source_url": url, "install_url": install_url, "setup": provider_setup,
+                               "dependencies": deps, "source_note": source_note, "quickstart": list(QUICKSTART.get(ident, ())) }
         if url and not row.get("official_url"):
             row["official_url"] = url
     return list(live.values())
@@ -190,6 +218,8 @@ def setup_text(row):
         lines.append("ใช้คำสั่งตัวอย่างด้านบนหลังตรวจโปรแกรมและไฟล์งานจริง")
     else:
         lines.append("หน้านี้เป็นคู่มือเท่านั้น ไม่ได้เปิดหรือดาวน์โหลดเครื่องมือให้เอง")
+    if install.get("quickstart"):
+        lines.extend(["", "เริ่มใช้", *install["quickstart"]])
     if install["source_note"]:
         lines.append(install["source_note"])
     for dep in install["dependencies"]:

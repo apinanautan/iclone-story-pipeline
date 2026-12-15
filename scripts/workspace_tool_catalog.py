@@ -742,7 +742,7 @@ def index(root=ROOT,diagnostic=None,registry=None,dino=DINO):
         if isinstance(name,str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}",name):
             rows.append(dict(id="mcp:dino:"+name,category="MCP Dino",title=name,source="Dino inventory",cwd="",command="",
                 purpose="ค้น schema และสิทธิ์ของ client จริงก่อนใช้",status="พบจาก diagnostics",mode="reference",receipt=None))
-    runtime=Path("C:/RGBMoCap/runtime/python.exe")
+    runtime=Path(sys.executable)
     server=root/"mcp_server/server.py"
     cli_ok=exists(runtime) and exists(server)
     for r in registry or []:
@@ -1375,6 +1375,8 @@ class Panel:
         ttk.Button(btn,text="ส่งไปแผนงาน (ไม่รัน)",command=self.plan).pack(side="left")
         self.source_button=ttk.Button(btn,text="เปิดต้นทาง",command=self.open_official_source,state="disabled")
         self.source_button.pack(side="left",padx=4)
+        self.setup_button=ttk.Button(btn,text="คู่มือติดตั้ง",command=self.open_setup,state="disabled")
+        self.setup_button.pack(side="left",padx=4)
         self.anchor_button=ttk.Button(btn,text="จับจุดจากของที่เลือกใน iClone",command=self.capture_anchor)
         self.anchor_button.pack(side="left",padx=4)
         self.anchor_future=None
@@ -1607,6 +1609,13 @@ class Panel:
             import webbrowser
             webbrowser.open(url)
 
+    def open_setup(self):
+        row=self.selected()
+        url=(row.get("installation") or {}).get("install_url") if row else None
+        if url and url.startswith("https://"):
+            import webbrowser
+            webbrowser.open(url)
+
     def render(self):
         rows=filter_catalog_rows(list(self.rows.values()),self.query.get(),self.build_mode.get(),self.build_group.get())
         sel=self.tree.selection()
@@ -1619,6 +1628,7 @@ class Panel:
     def select(self,event=None):
         r=self.selected()
         self.source_button.configure(state="normal" if r and r.get("official_url") else "disabled")
+        self.setup_button.configure(state="normal" if r and (r.get("installation") or {}).get("install_url") else "disabled")
         if r:
             current=self.usage.get("tools",{}).get(r["id"])
             overall=self.global_usage.get("tools",{}).get(r["id"])

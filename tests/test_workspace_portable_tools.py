@@ -31,6 +31,8 @@ class PortableTools(unittest.TestCase):
                 rows = {r["id"]: r for r in catalog.index(ROOT, {}, None, root/"no-dino")}
         self.assertEqual(200, sum("installation" in r for r in rows.values()))
         self.assertIn("https://openfashion-labs", portable.setup_text(rows["ac9-cloth"]))
+        self.assertTrue(rows["ac9-cloth"]["installation"]["install_url"].endswith("/install/"))
+        self.assertNotIn("RGBMoCap", rows["mcp:story:central_work_standard"]["command"])
         self.assertIn("ต้องมีแพ็ก", portable.setup_text(rows["cc5-repair"]))
         self.assertIn("not-found", [d["status"] for d in rows["formframe"]["installation"]["dependencies"]])
         self.assertEqual("", rows["cc5-repair"]["command"])
@@ -55,6 +57,20 @@ class PortableTools(unittest.TestCase):
                 self.assertEqual(deps["angelo"]["status"], "file-found")
                 self.assertEqual(deps["ac9"]["status"], "not-found")
                 self.assertEqual(Path(rows["cc5-preview"]["source"]).parent, root/"other kit")
+
+    def test_ac9_setup_is_read_only_and_missing_kit_explained(self):
+        import subprocess
+        import sys
+        env = dict(os.environ, PYTHONUTF8="1", STUDIO_HUB_CC5_ROOT=str(ROOT / ".not-installed"))
+        command = [sys.executable, str(ROOT / "scripts/AC9.py")]
+        setup = subprocess.run(command + ["setup"], capture_output=True, encoding="utf-8", env=env)
+        self.assertEqual(setup.returncode, 0)
+        self.assertIn("Install Runtime", setup.stdout)
+        self.assertIn("T-pose", setup.stdout)
+        missing = subprocess.run(command + ["checklist"], capture_output=True, encoding="utf-8", env=env)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("ไม่พบ Ai-CC5 Preview", missing.stdout + missing.stderr)
+        self.assertNotIn("WinError", missing.stdout + missing.stderr)
 
     def test_catalog_does_not_guess_source_for_unpublished_files(self):
         rows = portable.augment([], ROOT, ROOT/".no-dino")
