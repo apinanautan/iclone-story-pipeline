@@ -97,7 +97,11 @@ def actor(name,fps=30):
     png=d/(p.stem+".png");picture(S,fr,png);prune()
     return q,p,png
 LIMITS={"root.horizontal_drift_m":0.6,"head.angular_speed_deg_s":400,
-        "left_hand.angular_speed_deg_s":900,"right_hand.angular_speed_deg_s":900}
+        "left_hand.angular_speed_deg_s":900,"right_hand.angular_speed_deg_s":900,
+        # body shape (FBX check only; 2026-11-29): a real head bends ~45-50 deg from the chest at most
+        "head.bend_from_chest_deg":55,"hands.inside_head_cm":0.5}
+TH={"root.horizontal_drift_m":"ตัวไถลไปเอง","head.angular_speed_deg_s":"หัวสะบัดเร็วเกิน","left_hand.angular_speed_deg_s":"มือซ้ายสะบัดเร็วเกิน",
+    "right_hand.angular_speed_deg_s":"มือขวาสะบัดเร็วเกิน","head.bend_from_chest_deg":"หัวพับจากอกเกินคนจริง (หัวจมอก)","hands.inside_head_cm":"นิ้วทะลุเข้าไปในหัว"}
 
 def check(fbx,limits=None):
     fbx=Path(fbx).resolve()
@@ -127,8 +131,9 @@ def summary(q):
            "ตัวเลื่อนจากจุดเริ่ม %.2f ม. · หัวหมุนเร็วสุด %.0f°/s · มือซ้าย/ขวา %.0f/%.0f°/s"%(
                g("root.horizontal_drift_m"),g("head.angular_speed_deg_s"),g("left_hand.angular_speed_deg_s"),g("right_hand.angular_speed_deg_s"))]
     for fl in q["flags"]:
-        lines.append("⚠ %s = %.2f (เกิน %.2f) ที่เฟรม %s"%(fl["metric"],fl["max"],fl["limit"],fl["frame"]))
-    lines.append("ผ่านเกณฑ์ตัวเลข" if q["pass_thresholds"] else "ไม่ผ่าน: ดูเฟรมที่บอก แค่ภาพเดียวพอ")
+        lines.append("⚠ %s: %s = %.2f (เกิน %.2f) ที่เฟรม %s"%(TH.get(fl["metric"],fl["metric"]),fl["metric"],fl["max"],fl["limit"],fl["frame"]))
+    if "head.bend_from_chest_deg" in m:lines.append("หัวพับจากอกมากสุด %.0f° · นิ้วเข้าในหัว %.1f ซม."%(g("head.bend_from_chest_deg"),max(0,g("hands.inside_head_cm"))))
+    lines.append("ผ่านเกณฑ์ตัวเลข (ยังต้องดูภาพ: ข้อบิดผิด แขนทะลุตัว)" if q["pass_thresholds"] else "ไม่ผ่าน: ดูเฟรมที่บอก แค่ภาพเดียวพอ")
     return "\n".join(lines)
 
 if __name__=="__main__":

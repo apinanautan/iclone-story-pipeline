@@ -21,6 +21,14 @@ def relative(pb):
     return (rest.to_quaternion().inverted()@pose.to_quaternion()).normalized()
 def ang(a,b):return math.degrees(2*math.acos(min(1,max(0,abs(a.dot(b))))))
 root0=None
+# Body-shape checks (user 2026-11-29: a Motion AI wai passed speed checks with the head sunk into the chest and
+# fingers through the head). Optional: cfg["anatomy"]={"chest":bone,"head":bone,"tips":[finger tip bones]}.
+an=cfg.get("anatomy") or {}
+def yaxis(m):return m.to_3x3().col[1].normalized()
+bend0=None
+if an.get("chest") in rig.pose.bones and an.get("head") in rig.pose.bones:
+    bend0=math.degrees(yaxis(rig.data.bones[an["chest"]].matrix_local).angle(yaxis(rig.data.bones[an["head"]].matrix_local)))
+tips=[t for t in an.get("tips",[]) if t in rig.pose.bones]
 for frame in range(start,end+1):
     scene.frame_set(frame);ev=rig.evaluated_get(bpy.context.evaluated_depsgraph_get());row={"frame":frame,"seconds":(frame-start)/fps,"bones":{}}
     for label,name in mp.items():
@@ -43,6 +51,13 @@ for frame in range(start,end+1):
         dest=target.evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.translation*unit
         distance=(Vector(row["bones"][c["bone"]]["position_m"])-dest).length
         update("contact."+c["bone"]+"."+c["target"]+".distance_m",distance,frame)
+    if bend0 is not None:
+        hb=ev.pose.bones[an["head"]]
+        update("head.bend_from_chest_deg",math.degrees(yaxis(ev.pose.bones[an["chest"]].matrix).angle(yaxis(hb.matrix)))-bend0,frame)
+        if tips:
+            h0,h1=ev.matrix_world@hb.head,ev.matrix_world@hb.tail;c=(h0+h1)/2;r=max(0.07,(h1-h0).length*unit*0.55)
+            gap=min(((ev.matrix_world@ev.pose.bones[t].tail)-c).length*unit for t in tips)
+            update("hands.inside_head_cm",max(0.0,(r-gap)*100),frame)
     samples.append(row)
 flags=[{"metric":k,"max":metrics[k]["max"],"frame":metrics[k]["frame"],"limit":v} for k,v in limits.items() if k in metrics and metrics[k]["max"]>v]
 missing=[k for k in limits if k not in metrics]

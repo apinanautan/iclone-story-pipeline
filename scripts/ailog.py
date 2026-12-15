@@ -33,7 +33,7 @@ def start(step):
 
 def _from_log(step):
     """no record yet: count the lines this step printed the last time it ran to the end (progress/now_log.txt)."""
-    try: L = open(LOG, encoding="utf-8").read().splitlines()
+    try: L = [line for line in open(LOG, encoding="utf-8").read().splitlines() if not line.startswith("@workspace ")]
     except OSError: return 0
     best = 0
     for i, l in enumerate(L):
@@ -196,7 +196,7 @@ def clean_fails():
 
 def tail(n=25):
     try:
-        with open(LOG, encoding="utf-8") as f: return f.read().splitlines()[-n:]
+        with open(LOG, encoding="utf-8") as f: return [line for line in f.read().splitlines() if not line.startswith("@workspace ")][-n:]
     except OSError: return []
 
 

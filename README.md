@@ -10,6 +10,18 @@
 
 โปรแกรมทำวิดีโอนิทาน 3D จากเสียง ใน iClone 8 ทีละท่อน ให้ AI (Claude, Codex, ...) คุมเป็นขั้นๆ 1 2 3 ...
 
+## Studio Hub สำหรับ Windows
+
+ตั้งแต่ 1.8.11 การเปิด Ai-iclone.exe แบบหน้าต่างจะเข้า **Studio Hub | AI Production** (หน้าหลัก, Live Code, Tools, Colab L4 และ Preview) ผ่าน entry point เดิม ไม่ต้องคัดลอกทางลัดจากเครื่องผู้พัฒนา
+
+1. ดาวน์โหลด `Ai-iclone.exe` จาก [GitHub Releases](https://github.com/apinanautan/iclone-story-pipeline/releases) และใช้ Python 3 บน Windows
+2. รัน `Ai-iclone.exe setup` เพื่อลงตัวโปรแกรมและตรวจการเชื่อม iClone จากนั้นลงไลบรารีหน้าต่างจากโฟลเดอร์ที่ติดตั้ง: `py -3 -m pip install -r "%LOCALAPPDATA%\Ai-iclone\requirements-studio-hub.txt"` (ถ้าใช้ git checkout ให้ใช้ไฟล์ใน checkout)
+3. ดับเบิลคลิก `Ai-iclone.exe` หรือรัน `Ai-iclone.exe window` เพื่อเปิด Studio Hub
+
+ถ้าต้องเลือกโปรไฟล์ Chrome สำหรับ Colab แบบเฉพาะบัญชี ให้กำหนด `STUDIO_HUB_COLAB_ACCOUNT` ใน Windows ของเครื่องนั้นเอง ไม่เก็บอีเมลหรือคีย์ใน repo
+
+การติดตั้งนี้ไม่แจกงาน iClone/CC5 ของเครื่องเดิม ไม่แจกโมเดลหรือสิทธิ์ซอฟต์แวร์ และไม่คืนค่าการลงชื่อเข้าใช้ Colab/Dino ให้เอง เครื่องมือที่ต้องใช้ iClone, CC5, Angelo, RGB MoCap, Google Drive หรือ Colab ต้องมีและตั้งค่าบนเครื่องใหม่แยกกัน เก็บไฟล์โปรเจกต์, paths.local.json และข้อมูลที่ต้องการย้ายแยกต่างหากก่อนลบโฟลเดอร์เดิม
+
 ## ใช้กับ AI
 พิมพ์ในแชทของ AI แค่นี้:
 

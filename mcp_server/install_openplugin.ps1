@@ -15,7 +15,10 @@ if (Test-Path -LiteralPath $dest) {
     $a = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
     $b = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
     if ($a -eq $b) { Write-Host 'Already installed; no change needed.'; exit 0 }
-    throw "Another version already exists at $dest; refusing to overwrite."
+    # Upgrade only our own older bridge (it loads ic8_watch.py); anything else is not ours.
+    if (-not (Select-String -LiteralPath $dest -Pattern 'ic8_watch' -Quiet)) { throw "Another plugin already exists at $dest; refusing to overwrite." }
+    Copy-Item -LiteralPath $dest -Destination ($dest + '.old') -Force
+    Write-Host "Upgrading older bridge (backup: main.py.old)"
 }
 New-Item -ItemType Directory -Path $destDir -Force | Out-Null
 Copy-Item -LiteralPath $src -Destination $dest -ErrorAction Stop

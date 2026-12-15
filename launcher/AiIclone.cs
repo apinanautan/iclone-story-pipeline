@@ -20,6 +20,8 @@ using System.Text.RegularExpressions;
 
 [assembly: System.Reflection.AssemblyTitle("Ai-iclone")]
 [assembly: System.Reflection.AssemblyProduct("Ai-iclone")]
+[assembly: System.Reflection.AssemblyVersion("1.8.11.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.8.11.0")]
 
 static class AiIclone
 {

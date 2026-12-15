@@ -1,0 +1,200 @@
+{
+  "source": "Concise summary of the actual local Story Pipeline capability registry read on 2026-12-08; refresh plugin_capabilities for current full details.",
+  "native_version_at_capture": "2.3.5 (source; live version must be checked)",
+  "capabilities": [
+    {
+      "id": "pipeline_do",
+      "category": "Workflow",
+      "title": "Read workflow standard",
+      "ui_action": "open_overview",
+      "description": "Read-only workflow standard; do not call retired Preview do."
+    },
+    {
+      "id": "pipeline_select",
+      "category": "Scene context",
+      "title": "Refresh actual scene and matched spec",
+      "ui_action": "refresh",
+      "description": "Read current scene; does not switch project or approve a step."
+    },
+    {
+      "id": "sound_inspect",
+      "category": "Audio & Render",
+      "title": "Inspect sound",
+      "ui_action": "inspect_sound",
+      "description": "Read actual Project Sound and visemes."
+    },
+    {
+      "id": "sound_import",
+      "category": "Audio & Render",
+      "title": "Import Project Sound",
+      "ui_action": "import_project_sound",
+      "description": "Import the required WAV once at frame zero; prevent duplicates."
+    },
+    {
+      "id": "camera_switch",
+      "category": "Camera & Stage",
+      "title": "Choose camera",
+      "ui_action": "camera_tools",
+      "description": "Preview a camera without altering Switch cuts."
+    },
+    {
+      "id": "object_transform",
+      "category": "Camera & Stage",
+      "title": "Object transform",
+      "ui_action": "transform_scene_object",
+      "description": "Set positions in cm; scale props only, not avatars."
+    },
+    {
+      "id": "camera_home_offset",
+      "category": "Camera & Stage",
+      "title": "Home framing",
+      "ui_action": "frame_object_home",
+      "description": "Existing test-camera framing tool; preserve main cuts."
+    },
+    {
+      "id": "lip_sync_thai",
+      "category": "Lip Sync",
+      "title": "Thai dialogue and AccuLips",
+      "ui_action": "open_lip_section",
+      "description": "Use actual dialogue WAV and words, avoid duplicate sound."
+    },
+    {
+      "id": "render_mp4",
+      "category": "Audio & Render",
+      "title": "Render MP4 1080p60",
+      "ui_action": "render_live_video",
+      "description": "Use canonical approved final gate and verify actual output."
+    },
+    {
+      "id": "quick_shot_tools",
+      "category": "Camera & Stage",
+      "title": "Quick shot controls",
+      "ui_action": "quick_jump",
+      "description": "Reuse quick_jump, quick_lens, quick_focus, quick_fill, quick_motion; preserve neighboring shots."
+    },
+    {
+      "id": "rgb_mocap",
+      "category": "Motion",
+      "title": "RGB MoCap: video to motion",
+      "ui_action": "quick_rgb_open",
+      "description": "Open installed app or models folder; use registered rgb_mocap for local ExMR stages; BVH requires CC retarget and native import."
+    },
+    {
+      "id": "scene_command_bridge",
+      "category": "AI Bridge",
+      "title": "Command Bridge - local Named Pipe",
+      "ui_action": "open_capabilities_section",
+      "description": "Read and batch typed scoped camera creation, camera transform/lens keys and existing-clip pose keys in one local request. Dry-run first, exact IDs and native readback; no arbitrary Python or save/render. AccuPOSE catalog, native UI state, and standalone context/panel preparation (dry-run verified; no automatic Apply Pose)."
+    },
+    {
+      "id": "quick_canonical_save",
+      "category": "Audio & Render",
+      "title": "Canonical save and render",
+      "ui_action": "quick_save",
+      "description": "Use quick_save or quick_save_render; no duplicate projects or MP4 overwrite."
+    },
+    {
+      "id": "ai_capabilities_bridge",
+      "category": "AI Bridge",
+      "title": "Capability discovery",
+      "ui_action": "open_capabilities_section",
+      "description": "Read plugin_capabilities for live manifest."
+    }
+  ],
+  "mcp_tools": [
+    "log",
+    "status",
+    "steps",
+    "rules",
+    "do_next_step",
+    "use_part",
+    "new_story",
+    "set_range",
+    "approve",
+    "clean_temp_files",
+    "version",
+    "plugin_capabilities",
+    "central_work_standard",
+    "rgb_mocap",
+    "scene_command",
+    "snap_current",
+    "skill_info"
+  ],
+  "production_entry": "central_work_standard (mandatory for GPT/Codex/Terminal)",
+  "legacy_preview": "Retired for production; legacy registered names are not permission to use the old controller.",
+  "rgb_mocap": {
+    "available_on_pc": true,
+    "direct_chat_tool": "Use when exposed; otherwise existing authorized Dino Bot local server CLI",
+    "actions": [
+      "status",
+      "open",
+      "models",
+      "prepare",
+      "people",
+      "person",
+      "exmr_preprocess",
+      "exmr_features",
+      "exmr",
+      "correct",
+      "export",
+      "rig"
+    ],
+    "reference": "rgb-mocap.md",
+    "verification": "Native panel 2.2.9 button readback, MCP status and shared/ExMR worker help verified; new end-to-end capture/retarget/import not yet verified."
+  },
+  "scene_command": {
+    "available_on_pc": true,
+    "read_only": false,
+    "ops": [
+      "scene",
+      "actors",
+      "cameras",
+      "props",
+      "cuts",
+      "camera_lens",
+      "actor_rig",
+      "camera_keys",
+      "accupose_catalog",
+      "accupose_ui",
+      "pose_controls"
+    ],
+    "reference": "command-bridge.md",
+    "verification": "Actual native temporary camera creation and key editing passed; exact cleanup verified, existing cuts unchanged. Native actor pose preflight passed; actual pose write only mock-tested. No production avatar mutation test. Native AccuPOSE catalog/UI read and Basic Stand live dry-run passed; unknown preset blocked. Preparation execution and Apply Pose remain unverified. Fine pose source/mock tests passed; live reload blocked by busy scene at initial attempt. Check live version; actual fine pose write unverified. Registered server gate passed offline tests for missing workflow, wrong scope/actor/scene, mixed step and blocked storyboard; live execution still must be verified.",
+    "edits": [
+      "camera_create",
+      "camera_set_keys",
+      "pose_set_keys",
+      "accupose_prepare",
+      "pose_adjust_keys"
+    ],
+    "dry_run_default": true,
+    "accupose_auto_apply": false,
+    "relative_pose_plan_token": true,
+    "workflow_required_for_actual_write": true,
+    "workflow_fields": [
+      "story",
+      "part",
+      "shot"
+    ],
+    "workflow_authority": "central_work_standard: scoped resume, step 4 or 7; exact storyboard frame and target checks; return repair_check"
+  },
+  "guardrails": [
+    "Save .iProject only through the visible iClone File > Save Project / Save Project As menu (never via script/shortcut).",
+    "Start with this part's script and plan; follow the evidence in workflow_standard without relying on Preview.",
+    "Render video only after explicit user approval of the exact scene, part and destination; 1920x1080 MP4 at 60 fps with clean audio.",
+    "Never write to {DRIVE} (Google Drive) except publishing verified finished videos."
+  ],
+  "terminal": {
+    "tool": "skill_info",
+    "reference": "terminal-tools.md",
+    "read_only": true,
+    "python_live_removed_in_source": "2.3.5"
+  },
+  "forma": {
+    "available_on_pc": true,
+    "version": "0.4.6",
+    "reference": "forma.md",
+    "route": "existing authorized Dino Bot WSL Node CLI",
+    "verified": "strict GLB and PNG smoke test, not production import"
+  }
+}

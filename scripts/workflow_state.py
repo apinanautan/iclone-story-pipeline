@@ -92,7 +92,8 @@ def live_snapshot():
     import subprocess, json
     cmd = "[Console]::OutputEncoding=[Text.Encoding]::UTF8;$p=@(Get-Process iClone -EA 0 | Where-Object MainWindowHandle -ne 0);if($p.Count -eq 1){@{title=$p[0].MainWindowTitle;identity=('{0}:{1}' -f $p[0].Id,$p[0].StartTime.ToFileTimeUtc());responding=$p[0].Responding}|ConvertTo-Json -Compress}"
     try:
-        r=subprocess.run(["powershell","-NoProfile","-Command",cmd],capture_output=True,text=True,encoding="utf-8",timeout=8)
+        # A pythonw GUI has no console; never flash one for a read-only poll.
+        r=subprocess.run(["powershell","-NoProfile","-Command",cmd],capture_output=True,text=True,encoding="utf-8",timeout=8,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         return json.loads(r.stdout) if r.returncode==0 and r.stdout.strip() else {}
     except (OSError,ValueError,subprocess.SubprocessError):
         return {}

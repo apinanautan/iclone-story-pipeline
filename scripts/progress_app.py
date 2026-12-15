@@ -327,12 +327,16 @@ class App(tk.Tk):
         st.configure("TCombobox", fieldbackground=BG, background=BG)
         top = tk.Frame(self, bg=BG); top.pack(fill="x", padx=8, pady=(6, 2))
         self.story = tk.StringVar(value=(stories() or [""])[-1])
-        try:
-            line = next(l for l in (ROOT / "docs" / "CURRENT_STORY.md").read_text(encoding="utf-8").splitlines() if l.startswith("- เรื่อง:"))
-            name = line.split(":", 1)[1].split("/")[0].strip()
-            if name in stories(): self.story.set(name)
-        except Exception:
-            pass
+        sel = load(PROG / "ai_iclone.json", {}).get("story", "")
+        if sel in stories():
+            self.story.set(sel)
+        else:
+            try:
+                line = next(l for l in (ROOT / "docs" / "CURRENT_STORY.md").read_text(encoding="utf-8").splitlines() if l.startswith("- เรื่อง:"))
+                name = line.split(":", 1)[1].split("/")[0].strip()
+                if name in stories(): self.story.set(name)
+            except Exception:
+                pass
         self.combo = ttk.Combobox(top, textvariable=self.story, values=stories(), state="readonly", font=F, width=22)
         self.combo.pack(fill="x")
         self.story.trace_add("write", lambda *_: self.rebuild())
@@ -441,12 +445,15 @@ class App(tk.Tk):
         self.refresh()
 
     def refresh(self):
+        have = stories()
+        if tuple(self.combo.cget("values")) != tuple(have):
+            self.combo.configure(values=have)
         story = self.story.get()
-        if not story:   # fresh install: no story yet (user 2026-11-23: the window was blank and looked broken)
-            have = stories()
+        if not story or story not in have:   # fresh install or story archived/removed
             if have:
+                sel = load(PROG / "ai_iclone.json", {}).get("story", "")
                 self.log.configure(fg=BLUE, font=("Consolas", 8), height=2, text="")
-                self.combo.configure(values=have); self.story.set(have[-1]); return
+                self.story.set(sel if sel in have else have[-1]); return
             self.log.configure(fg=TXT, font=F, height=0, text=NO_STORY)
             return
         n = current_part(story)
@@ -559,5 +566,8 @@ class App(tk.Tk):
 
 
 if __name__ == "__main__":
-    start_relay()
-    App().mainloop()
+    # Same Ai-iClone window entrypoint; observation-only, no legacy relay.
+    import sys
+    sys.path.insert(0, str(ROOT))
+    from scripts.live_workspace import main
+    main(ROOT)
