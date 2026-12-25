@@ -39,3 +39,4 @@ class ManifestTests(unittest.TestCase):
             for name,job in (("current.json","a"*32),("observed-manifest.json","b"*32)):
                 (root/name).write_text(json.dumps(dict(state="done",job_id=job,updated=1)))
             self.assertEqual([r["call_id"] for r in render_receipts(root)],["a"*32,"b"*32])
+

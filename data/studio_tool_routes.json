@@ -2457,6 +2457,132 @@
         "hub",
         "python"
       ]
+    },
+    {
+      "id": "ac9-partfit-contact",
+      "title": "PartFit · ฟิตเฉพาะจุดชน (ต่อจาก AC9 ได้)",
+      "category": "เสื้อผ้า / Rig / Mesh",
+      "provider": "hub",
+      "relative": "scripts/ac9_partfit_contact.py",
+      "requires": [
+        "hub",
+        "python",
+        "angelo",
+        "ac9",
+        "cc5-kit"
+      ]
+    },
+    {
+      "id": "cc5-hand-poses",
+      "title": "ท่ามือ CC5",
+      "category": "CC5 / Angelo",
+      "provider": "hub",
+      "relative": "scripts/workspace_cc5_hand_pose.py",
+      "requires": [
+        "hub",
+        "python",
+        "angelo"
+      ]
+    },
+    {
+      "id": "stablegen-trellis2",
+      "title": "TRELLIS.2 · รูปเดียวเป็นเมช (StableGen)",
+      "category": "3D จากภาพ",
+      "provider": "hub",
+      "relative": "scripts/workspace_trellis2.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "studio-shot-memory",
+      "title": "Memory · Shot List",
+      "category": "งาน / โน้ต",
+      "provider": "hub",
+      "relative": "scripts/workspace_shot_memory.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "ai-video-enhance",
+      "title": "AI Video Enhance · SkinContrast + Detail",
+      "category": "แสง / สี",
+      "provider": "hub",
+      "relative": "studio_hub/AI Video Enhance/video_ui.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "unreal-preset-lumen",
+      "title": "Unreal Preset · Lumen · โทนหลัก",
+      "category": "แสง / สี",
+      "provider": "hub",
+      "relative": "studio_hub/Unreal Preset/Lumen-C01.py",
+      "requires": [
+        "hub"
+      ]
+    },
+    {
+      "id": "unreal-preset-iclone",
+      "title": "Unreal Preset · iClone Match · ทดลอง",
+      "category": "แสง / สี",
+      "provider": "hub",
+      "relative": "studio_hub/Unreal Preset/iClone-Match-Daylight.py",
+      "requires": [
+        "hub"
+      ]
+    },
+    {
+      "id": "angelo-board-timing",
+      "title": "Storyboard Timing · Angelo",
+      "category": "กล้อง / QA",
+      "provider": "hub",
+      "relative": "scripts/angelo_board_timing.py",
+      "requires": [
+        "hub",
+        "angelo",
+        "python"
+      ]
+    },
+    {
+      "id": "code-motion",
+      "title": "โมชั่นโค้ด · Code Motion",
+      "category": "Motion",
+      "provider": "hub",
+      "relative": "scripts/code_motion.py",
+      "requires": [
+        "hub",
+        "angelo",
+        "python"
+      ]
+    },
+    {
+      "id": "mcp:story:studio_tool_pick",
+      "title": "studio_tool_pick",
+      "category": "MCP Story",
+      "provider": "hub",
+      "relative": "mcp_server/server.py",
+      "requires": [
+        "hub",
+        "python"
+      ]
+    },
+    {
+      "id": "build-bob",
+      "title": "Bob 3D · สร้างโมเดล / พร็อป",
+      "category": "Build · พร็อพ / เฟอร์นิเจอร์",
+      "provider": "hub",
+      "relative": "scripts/workspace_bob.py",
+      "requires": [
+        "hub",
+        "python"
+      ],
+      "build_group": "Build · พร็อพ / เฟอร์นิเจอร์"
     }
   ]
 }

@@ -1,4 +1,4 @@
-param([switch]$Once,[switch]$DryRun,[int]$IntervalMs=700)
+﻿param([switch]$Once,[switch]$DryRun,[int]$IntervalMs=700,[switch]$MissingHairOnly)
 # iClone popup guard: closes KNOWN popups automatically so no AI/human has to screenshot + click them.
 # Runs forever in the background (installed as a logon task by install_ic8_startup_popup_guard.ps1).
 # Reads popup text with UI Automation (iClone popups are Qt, not Win32), presses the whitelisted button
@@ -34,7 +34,11 @@ $RULES=@(
  @{name='signup';       text='SIGN UP|Sign up|sign up|Sign me up|Why Register'; button='^(No, thank you\.?|No Thanks|Not Now)$'},
  @{name='plugin_compat';text='not compatible with this version of iClone'; button='^(OK|Yes)$'},
  @{name='fbx_import';   text='Import Settings|FBX Import Settings|Convert All'; button='^Convert All$'; mouse=$true},
- @{name='render_reminder'; text='^Reminder'; button='^Discard$'}
+ @{name='render_reminder'; text='^Reminder'; button='^Discard$'},
+ # crash-recovery offer at startup; the saved project file is the source of truth (user 2026-12-17)
+ @{name='crash_restore'; text='Unsaved project data found'; button='^Cancel$'},
+ # multi-mesh set FBX (room + furniture from Angelo): keep pieces as sub-props so chairs stay movable
+ @{name='fbx_subprops'; text='break up the meshes into sub-props'; button='^Yes$'}
 )
 
 function TextOf($el){
@@ -42,6 +46,17 @@ function TextOf($el){
  $parts.Add($el.Current.Name)
  try{ $el.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)|%{ if($_.Current.Name){$parts.Add($_.Current.Name)} } }catch{}
  ($parts -join "`n")
+}
+# Require the exact live missing-hair report, not a generic OK or a progress/save dialog.
+function MissingHairReport([string]$dialogClass,[string]$title,[string[]]$labels,[string[]]$buttons){
+ if($dialogClass -ne 'IC::CPluginDialog' -or $title -ne 'iClone 8'){return $false}
+ if($buttons.Count -ne 3 -or @(Compare-Object @('Auto Search','Browse','OK') @($buttons|Sort-Object)).Count -ne 0){return $false}
+ if($labels -notcontains 'Missing file(s) :' -or $labels -notcontains 'File Path' -or $labels -notcontains 'File Extension'){return $false}
+ if(@($labels|Where-Object {$_ -eq 'Missing'}).Count -ne 3){return $false}
+ $paths=@($labels|Where-Object {$_ -match '^[A-Za-z]:\\'})
+ $expected=@('id','root','specular')|ForEach-Object {"A:\3D\projects\reallusion\male hair\textures\tex_short_straight_hair_$_.tga"}
+ if($paths.Count -ne 3 -or @(Compare-Object @($expected|Sort-Object) @($paths|Sort-Object)).Count -ne 0){return $false}
+ return $true
 }
 function Press($el,$btn,$mouse){
  if(-not $mouse){ try{ $btn.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); return 'invoke' }catch{} }
@@ -72,6 +87,33 @@ do{
     foreach($d in $cands){
      $rc=$d.Current.BoundingRectangle
      if($rc.Width -le 0 -or $rc.Width -gt 1300 -or $rc.Height -gt 1000){continue}   # popups are small; big = panels
+     if($d.Current.ClassName -eq 'IC::CPluginDialog' -and $d.Current.Name -eq 'iClone 8'){
+      $all=$d.FindAll($TS::Descendants,[Windows.Automation.Condition]::TrueCondition)
+      $labels=@($all|ForEach-Object {$_.Current.Name}|Where-Object {$_})
+      $buttons=@($all|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and -not $_.Current.IsOffscreen -and -not [string]::IsNullOrWhiteSpace($_.Current.Name)})
+      if(MissingHairReport $d.Current.ClassName $d.Current.Name $labels @($buttons|ForEach-Object {$_.Current.Name.Trim()})){
+       $b=@($buttons|Where-Object {$_.Current.Name.Trim() -eq 'OK'})
+       $id=[IntPtr]$d.Current.NativeWindowHandle
+       $key="$id-missing_hair"
+       if($b.Count -eq 1 -and -not $seen.ContainsKey($key)){
+        $seen[$key]=1
+        if($DryRun){Log "DRYRUN missing_hair -> 'OK'";}
+        else{
+         $pattern=$null
+         if($b[0].TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){
+          try{
+           $pattern.Invoke()
+           for($wait=0;$wait -lt 15 -and [G.U]::IsWindowVisible($id);$wait++){Start-Sleep -Milliseconds 100}
+           if(-not [G.U]::IsWindowVisible($id)){Log "CLOSED missing_hair -> 'OK' (verified)"}
+           else{Log "NOTICE missing_hair invoked, dialog still visible; no further click"}
+          }catch{Log "NOTICE missing_hair could not invoke; no further click"}
+         }else{Log "NOTICE missing_hair lacks accessible OK; no automatic click"}
+        }
+       }
+       continue
+      }
+     }
+     if($MissingHairOnly){continue}
      $txt=TextOf $d
      foreach($rule in $RULES){
       if($txt -notmatch $rule.text){continue}

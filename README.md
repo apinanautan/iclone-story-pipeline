@@ -20,6 +20,8 @@
 
 ถ้าต้องเลือกโปรไฟล์ Chrome สำหรับ Colab แบบเฉพาะบัญชี ให้กำหนด `STUDIO_HUB_COLAB_ACCOUNT` ใน Windows ของเครื่องนั้นเอง ไม่เก็บอีเมลหรือคีย์ใน repo
 
+ใหม่ใน 1.8.14: เลือกเครื่องมือจากชื่องาน (`scripts/tool_pick.py`), โมชั่นโค้ด, ท่ามือ CC5, Unreal Preset, AI Video Enhance, Memory และ Bob ดู [รายชื่อเครื่องมือ](docs/TOOL_LIST.md), [ไฟล์เสริมที่ต้องเตรียมเอง](studio_hub/README.md) และ [โครงกระดูกสำหรับโมชั่น](assets/angelo_motion/README.md)
+
 การติดตั้งนี้ไม่แจกงาน iClone/CC5 ของเครื่องเดิม ไม่แจกโมเดลหรือสิทธิ์ซอฟต์แวร์ และไม่คืนค่าการลงชื่อเข้าใช้ Colab/Dino ให้เอง เครื่องมือที่ต้องใช้ iClone, CC5, Angelo, RGB MoCap, Google Drive หรือ Colab ต้องมีและตั้งค่าบนเครื่องใหม่แยกกัน เก็บไฟล์โปรเจกต์, paths.local.json และข้อมูลที่ต้องการย้ายแยกต่างหากก่อนลบโฟลเดอร์เดิม
 
 ## ใช้กับ AI
@@ -83,4 +85,4 @@ py -3 "%USERPROFILE%\Documents\iClone Story Pipeline\mcp_server\server.py" --cli
 If a pending `.py` job exists at startup, the auto-loader **refuses to start** until the queue is manually reviewed; it does not silently run old jobs. A dangerous stale `clr.py` containing the known `.rlDikPreset` crash-inducing call was preserved under `.unsafe-hold-20261107` during this installation. Do not run it. The read-only scene probe subsequently completed successfully, confirming the watcher and RLPy bridge were operational. The auto-loader installer still needs user-approved UAC because the current remote shell cannot write to Program Files.
 
 ### ติดตั้ง Studio Hub บนเครื่องใหม่
-ดู [คู่มือติดตั้งและตรวจเครื่องมือ](docs/LIVE_WORKSPACE.md#ลง-studio-hub-ใน-windows-เครื่องใหม่-v1813) ใน Studio Hub เปิดแท็บ **Tools** เพื่อดูต้นทาง โปรแกรมที่ต้องใช้ และสิ่งที่เครื่องยังขาดก่อนใช้งาน
+ดู [คู่มือติดตั้งและตรวจเครื่องมือ](docs/LIVE_WORKSPACE.md#ลง-studio-hub-ใน-windows-เครื่องใหม่-v1814) ใน Studio Hub เปิดแท็บ **Tools** เพื่อดูต้นทาง โปรแกรมที่ต้องใช้ และสิ่งที่เครื่องยังขาดก่อนใช้งาน

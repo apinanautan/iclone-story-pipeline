@@ -2406,11 +2406,23 @@ class Panel(object):
                 story,part=approved_project.parent.name,int(segment.split(".")[0])
                 if PureWindowsPath(context["scene_file_title"]).name.casefold()!=approved_project.name.casefold():
                     raise RuntimeError("Approved segment title does not match the live window")
+            elif approval is not None:
+                # Generic filenames such as ท่อน1.iProject can belong to several stories.
+                # Explicit requests must match the full native path, not just the caption.
+                approved_project=Path(approval["target"]["project"]).resolve(strict=True)
+                number=re.fullmatch(r"ท่อน([1-9][0-9]*)\.iProject",approved_project.name,re.I)
+                if number is None:
+                    raise RuntimeError("Approved part filename is not canonical")
+                native=central._load_helper(root_repo,"live_standard")
+                if native._reported_project_path(RLPy,self.main_window.windowTitle())!=approved_project:
+                    raise RuntimeError("Approved project path does not match the open project")
+                story,part=approved_project.parent.name,int(number.group(1))
             else:
                 if context["alignment"]!="part_title_matches" or not str(context["part_number"]).isdigit():
                     raise RuntimeError("Central worksheet: current story/part cannot be uniquely verified")
                 story,part=context["story_key"],int(context["part_number"])
-            target=central.render_target(root_repo,story,part,segment=segment)
+            preview=approval.get("target",{}).get("preview","") if approval is not None else ""
+            target=central.render_target(root_repo,story,part,segment=segment,preview=preview)
             if approval is not None and (
                 not approval.get("user_said") or json.dumps(approval["target"]) != json.dumps(target)
             ):
@@ -2421,7 +2433,7 @@ class Panel(object):
             def check_timeline():
                 project_last=target.get("project_last",last)
                 if (abs(6000/int(fps.TickPerFrame())-target["timeline_fps"])>.001
-                        or fps.RoundFrameIndex(gl.GetStartTime()) not in ((0,first) if segment else (first,))
+                        or fps.RoundFrameIndex(gl.GetStartTime()) not in ((0,first) if segment or preview else (first,))
                         or fps.RoundFrameIndex(gl.GetEndTime()) not in (project_last, project_last + 1)):
                     raise RuntimeError("Timeline range or FPS differs from the worksheet")
                 actual=[(c.GetName(),int(n)) for c,n in RLPy.RScene.GetSwitchCameraFrameIndexs(fps)]
@@ -2457,9 +2469,9 @@ class Panel(object):
                 raise RuntimeError("ฉากหรือค่าการส่งออกเปลี่ยน ให้เปิดตรวจใหม่")
             # User approval is a separate review source; the export checks still apply.
             check_timeline()
-            if central.render_target(root_repo,story,part,segment=segment)!=target:raise RuntimeError("Worksheet or destination changed")
+            if central.render_target(root_repo,story,part,segment=segment,preview=preview)!=target:raise RuntimeError("Worksheet or destination changed")
             self._set_status("Checking the central worksheet before export")
-            central.require_render_ready(root_repo,story,part,self.main_window,user_approved=True,segment=segment)
+            central.require_render_ready(root_repo,story,part,self.main_window,user_approved=True,segment=segment,preview=preview)
             if self.main_window.windowTitle()!=source_title or gl.IsPlaying() or dst.exists():
                 raise RuntimeError("Scene or destination changed during audit")
             check_timeline()

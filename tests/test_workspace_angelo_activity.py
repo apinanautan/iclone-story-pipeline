@@ -37,6 +37,28 @@ class AngeloObservationTests(unittest.TestCase):
         self.assertTrue(row["angelo_live_verified"]);self.assertEqual(row["status"],"running")
         a.mark_stage(row,120,stamp=lambda pid:"b"*16)
         self.assertNotIn("angelo_live_verified",row);self.assertEqual(row["status"],"result not observed")
+    def test_cc5_stuby_stage_and_evidence_gates(self):
+        now=time.time()
+        row={"source":a.SOURCE,"tool_id":"cc5-garment","operation":"cc5_sleeve_fit",
+             "at":now-1,"call_id":"test_cc5_stage","worker_pid":7,"worker_birth":"a"*16,"status":"started",
+             "scope":{"workflow":"cc5","story":"dam_tap_pet","actor":"brother","step":"fit"}}
+        view=lambda q:p.presence({"at":now,"activity":[q]},now=now)
+        a.mark_stage(row,now,stamp=lambda pid:"a"*16)
+        self.assertTrue(p.confirmed_working(view(row)))
+        self.assertIn("ปลายแขน",p.mascot_status_card(view(row))[1])
+        row.update(operation="cc5_fit_review",finished_at=now,status="completed",
+                   summary={"passed":True,"checked_poses":4})
+        a.mark_stage(row,now)
+        self.assertNotEqual(p.mascot_status_card(view(row))[0],"ผ่าน")
+        row["summary"]["evidence_sha256"]="b"*64
+        a.mark_stage(row,now)
+        self.assertEqual(p.mascot_status_card(view(row))[0],"ผ่าน")
+        # Replacing a result must not retain an earlier pass.
+        row["summary"]["passed"]=False;row["status"]="failed"
+        a.mark_stage(row,now)
+        self.assertEqual(p.mascot_status_card(view(row))[0],"ยังไม่ผ่าน")
+        self.assertFalse(p.confirmed_working(view(row)))
+
     def test_render_observation_and_mascot(self):
         with tempfile.TemporaryDirectory() as d:
             file=Path(d)/"current.json";data={"job_id":"1"*32,"state":"rendering","updated":100,
@@ -85,3 +107,4 @@ class AngeloObservationTests(unittest.TestCase):
         self.assertEqual(len(rows),160)
         self.assertEqual(rows[-1],render)
         self.assertEqual(rows[-1]["finished_at"],20)
+

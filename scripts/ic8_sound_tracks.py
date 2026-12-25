@@ -70,40 +70,67 @@ def run(mode):
     if mode=="reveal":
         next(a for a in main.actions() if a.objectName()=="qtShowAllAudioTrackAction").trigger()
         return
-    rows=[];items=[];refs={};right=None;right_scene=None
-    seen=set()
-    for w in app.allWidgets():
-        if not isValid(w) or not w.isVisible():continue
-        name=w.objectName()
-        if name not in ("qtLeftGraphicsView","qtMainGraphicsView"):continue
-        if name in seen:raise RuntimeError("multiple visible timeline views: "+name)
-        scene=w.scene()
-        if not isValid(scene):raise RuntimeError("invalid timeline scene: "+name)
-        for i in scene.items():
-            if not isValid(i):continue
-            tip=i.toolTip()
-            if name=="qtLeftGraphicsView":
-                if tip in ("Project","Sound","Voice","Switcher","Music","Background Music"):
-                    rows.append({"name":tip,"y":i.scenePos().y(),"visible":i.isVisible()})
-            elif CLIP.match(tip) or AUDIO_HINT.search(tip):
-                k=len(items);refs[k]=i
-                items.append({"id":k,"tip":tip,"y":i.scenePos().y(),"x":i.pos().x(),"visible":i.isVisible(),"selectable":bool(int(i.flags())&2)})
-        seen.add(name)
-        if name=="qtMainGraphicsView":right,right_scene=w,scene
-    if seen!={"qtLeftGraphicsView","qtMainGraphicsView"}:raise RuntimeError("incomplete visible timeline")
-    report=classify(rows,items)
-    report["visemes"]={a.GetName():a.GetVisemeComponent().GetClipCount() for a in RLPy.RScene.GetAvatars()}
-    report["selected"]=0
+    # read visemes BEFORE touching the timeline: these RLPy calls can rebuild the timeline and delete its
+    # QGraphicsScene ("Internal C++ object already deleted", 2026-11-30)
+    visemes={a.GetName():a.GetVisemeComponent().GetClipCount() for a in RLPy.RScene.GetAvatars()}
     if mode=="select":
-        if report["project_sound"] is None or report["uncertain"] or any(report["visemes"].values()):
-            raise RuntimeError("audio inventory incomplete; do not delete or import")
-        right_scene.clearSelection()
-        for c in report["clips"]:refs[c["id"]].setSelected(True)
-        chosen=right_scene.selectedItems()
-        if len(chosen)!=len(report["clips"]) or any(not refs[c["id"]].isSelected() for c in report["clips"]):
-            raise RuntimeError("audio selection not verified")
+        import base64
+        report=json.loads(base64.b64decode(SOUND_SELECTION_SNAPSHOT).decode("utf-8-sig"))
+        if report["project_sound"] is None or report["uncertain"] or any(visemes.values()) or visemes != report["visemes"]:
+            raise RuntimeError("audio inventory changed; do not delete or import")
+        candidates=[w for w in main.findChildren(QtWidgets.QGraphicsView, "qtMainGraphicsView") if isValid(w) and w.isVisible()]
+        if len(candidates)!=1: raise RuntimeError("ambiguous timeline; no audio selected")
+        right=candidates[0]
         right.setFocus()
-        report["selected"]=len(chosen)
+        scene=right.scene()
+        if not isValid(scene): raise RuntimeError("timeline is not ready")
+        fresh=[i for i in scene.items() if isValid(i) and i.isVisible() and bool(int(i.flags())&2)]
+        selected=[]
+        for clip in report["clips"]:
+            # Coordinates alone can match unrelated selectable overlay items.
+            # Require the exact clip identity from the read-only inventory as well.
+            hits=[i for i in fresh if isValid(i) and i.toolTip()==clip["tip"]
+                  and abs(i.scenePos().y()-clip["y"])<0.01
+                  and abs(i.pos().x()-clip["x"])<0.01]
+            if len(hits)!=1 or hits[0] in selected:
+                raise RuntimeError("audio position no longer uniquely matches; no delete or import")
+            selected.extend(hits)
+        if not isValid(scene) or not all(isValid(i) for i in selected):
+            raise RuntimeError("timeline rebuilt before selecting; no delete or import")
+        scene.clearSelection()
+        for item in selected: item.setSelected(True)
+        if len(scene.selectedItems())!=len(selected) or not all(isValid(i) and i.isSelected() for i in selected):
+            raise RuntimeError("audio selection not verified")
+        report["selected"]=len(selected)
+    else:
+        rows=[];items=[];refs={};right=None;right_scene=None
+        seen=set()
+        for w in app.allWidgets():
+            if not isValid(w) or not w.isVisible():continue
+            name=w.objectName()
+            if name not in ("qtLeftGraphicsView","qtMainGraphicsView"):continue
+            if name in seen:raise RuntimeError("multiple visible timeline views: "+name)
+            scene=w.scene()
+            if not isValid(scene):raise RuntimeError("invalid timeline scene: "+name)
+            for i in scene.items():
+                if not isValid(i):continue
+                tip=i.toolTip()
+                if name=="qtLeftGraphicsView":
+                    if tip in ("Project","Sound","Voice","Switcher","Music","Background Music"):
+                        rows.append({"name":tip,"y":i.scenePos().y(),"visible":i.isVisible()})
+                elif CLIP.match(tip) or AUDIO_HINT.search(tip):
+                    k=len(items);refs[k]=i
+                    items.append({"id":k,"tip":tip,"y":i.scenePos().y(),"x":i.pos().x(),"visible":i.isVisible(),"selectable":bool(int(i.flags())&2)})
+            seen.add(name)
+            if name=="qtMainGraphicsView":right,right_scene=w,scene
+        if seen!={"qtLeftGraphicsView","qtMainGraphicsView"}:raise RuntimeError("incomplete visible timeline")
+        report=classify(rows,items)
+        report["visemes"]=visemes
+        report["selected"]=0
+        if mode=="observe":
+            report["rows"]=[{"name":n,"visible":v,"count":sum(1 for row in rows if row["name"]==n and row["visible"]==v)} for n,v in sorted({(row["name"],row["visible"]) for row in rows})]
+    if mode == "observe":
+        return report  # project panel: do not change Timeline or Preview evidence
     with open(os.path.join(J,"sound_tracks.json"),"w",encoding="utf-8") as f:
         json.dump(report,f,ensure_ascii=False,indent=2)
 

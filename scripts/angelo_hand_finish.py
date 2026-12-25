@@ -85,3 +85,4 @@ def apply_idle_hands(bpy,scene,rig,first,last,*,sides=("L","R"),accent=None,step
             c.update()
     scene.frame_set(here)
     return {"preset":"free idle / graded finger curl","actor":rig.name,"sides":sides,"frames":[first,last],"keys_per_digit":len(frames),"untouched":"wrist, arm, feet, props and contact gestures"}
+

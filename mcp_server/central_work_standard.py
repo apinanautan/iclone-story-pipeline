@@ -115,7 +115,7 @@ def central_standard(root, story, part, step=0, action="inspect", window=None, s
         packet["goal_objective"]=owner.goal_objective(packet)
         return packet
     material_actions = ("inspect_materials", "adjust_material_color")
-    if action not in material_actions + ("capture_selection_anchor", "inspect_external_motion_converter","open_external_motion_converter","inspect_external_motion_dialog","inspect_angelo_room","export_angelo_room", "export_location_cast","export_location_props", "inspect_location_sources", "open_location_merge", "stage_location", "render_approved", "inspect", "start", "resume", "repair_check", "review", "render_check", "prepare_project", "prepare_cast", "prepare_sound", "inspect_sound", "audio_mix_probe", "save_progress", "prepare_pose_base", "reload_story_tools", "prepare_camera_sequence", "sync_camera_switch", "sync_actor_location", "prepare_held_prop", "prepare_static_prop", "capture_review_stills", "capture_projection_plate", "refine_held_grip", "prepare_expressions_lighting", "prepare_lipsync", "adjust_lighting"):
+    if action not in material_actions + ("capture_selection_anchor", "inspect_external_motion_converter","open_external_motion_converter","inspect_external_motion_dialog","inspect_angelo_room","export_angelo_room","export_angelo_cast", "export_location_cast","export_location_props", "inspect_location_sources", "open_location_merge", "stage_location", "render_approved", "render_dialogue_preview", "inspect", "start", "resume", "repair_check", "review", "render_check", "prepare_project", "prepare_cast", "prepare_sound", "inspect_sound", "audio_mix_probe", "save_progress", "prepare_pose_base", "reload_story_tools", "prepare_camera_sequence", "sync_camera_switch", "sync_actor_location", "prepare_held_prop", "prepare_static_prop", "capture_review_stills", "capture_projection_plate", "refine_held_grip", "prepare_expressions_lighting", "prepare_lipsync", "adjust_lighting"):
         raise ValueError("Invalid central worksheet action")
     if action in ("open_location_merge", "stage_location"):
         if not isinstance(location, str) or not location.strip() or len(location) > 128:
@@ -123,8 +123,11 @@ def central_standard(root, story, part, step=0, action="inspect", window=None, s
     elif location and (action not in ("render_approved","prepare_project","prepare_pose_base","prepare_sound","save_progress","export_location_cast","export_location_props","inspect_location_sources","prepare_cast","inspect_sound","audio_mix_probe","sync_camera_switch","sync_actor_location","prepare_camera_sequence","capture_review_stills","prepare_static_prop","prepare_held_prop","refine_held_grip","prepare_expressions_lighting") or not isinstance(location,str)):
         raise ValueError("Location is only valid for location setup or an approved segment export")
     if action in ("export_location_cast","export_location_props") and not location:raise ValueError("Exact registered segment required")
-    if user_said and action != "render_approved":
-        raise ValueError("Approval belongs only to render_approved")
+    if user_said and action not in ("render_approved","render_dialogue_preview"):
+        raise ValueError("Approval requires an exact export action")
+    if action=="render_dialogue_preview" and (location or not isinstance(user_said,str)
+        or len(user_said)>1000 or not re.search(r"(?:ส่ง|ขอ|ดู|ทำ).*(?:วิดีโอ|คลิป)",user_said,re.I)):
+        raise ValueError("Dialogue preview requires the explicit request for a video")
     if action == "render_approved" and (
         not isinstance(user_said, str) or len(user_said.strip()) > 1000
         or not re.search(r"เรนเดอร์|render|เลนเดอร์|export|ส่งออก", user_said, re.I)
@@ -133,6 +136,14 @@ def central_standard(root, story, part, step=0, action="inspect", window=None, s
     if action in material_actions:
         if not isinstance(material, dict) or material.get("kind") not in ("avatar", "prop"):
             raise ValueError("Specify one material target with kind avatar or prop")
+    elif action == "prepare_static_prop" and material is not None:
+        if location or not isinstance(material,dict) or set(material)!={"name","object_id","mesh","materials","maps","dry_run"}:
+            raise ValueError("Exact same-story existing static prop texture preparation only")
+    elif action == "export_angelo_room" and material is not None:
+        if not isinstance(material,dict) or set(material)!={"shot","camera","cut","objects","folder"}:
+            raise ValueError("Exact prop-only Angelo transfer scope required")
+    elif action=="export_angelo_cast":
+        if not isinstance(material,dict) or set(material)!={"actors","folder"}:raise ValueError("Exact Angelo cast transfer packet required")
     elif material is not None:
         raise ValueError("Material target is only valid for material actions")
     if (not isinstance(shot,str) or action in ("repair_check","capture_projection_plate","prepare_static_prop","sync_actor_location") and not shot
@@ -206,13 +217,16 @@ def central_standard(root, story, part, step=0, action="inspect", window=None, s
     result["speech_requirements"] = board.get("speech_requirements",{})
     result["action"] = action
     result["ready_to_request_render_approval"] = False
-    if action in ("capture_selection_anchor","inspect_external_motion_converter","open_external_motion_converter","inspect_external_motion_dialog","inspect_angelo_room","export_angelo_room"):
+    if action in ("capture_selection_anchor","inspect_external_motion_converter","open_external_motion_converter","inspect_external_motion_dialog","inspect_angelo_room","export_angelo_room","export_angelo_cast"):
         if step or window is not None:
             raise ValueError("Selection capture uses the exact story and part without a production step")
         try:
             live = _load_helper(root, "live_standard")
+            if action=="export_angelo_room" and material is not None:
+                data={**data,"_scoped_angelo_props":material}
+            if action=="export_angelo_cast":data={**data,"_scoped_angelo_cast":material}
             anchor, receipt = live.request_live(root, data, live.policy_from(detailed),
-                                                timeout=10, mode=action)
+                                                timeout=150 if action=="export_angelo_cast" else 120 if action=="export_angelo_room" and material is not None else 10, mode=action)
             result["live"] = {**anchor, "receipt": receipt}
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as err:
             result["live"] = {"status":"blocked", "verified":False, "issues":[str(err)]}
@@ -223,7 +237,7 @@ def central_standard(root, story, part, step=0, action="inspect", window=None, s
         setup_steps[action] = 2 if material["kind"] == "avatar" else 6
     if action in ("export_location_cast","export_location_props","inspect_location_sources", "open_location_merge", "stage_location"):
         setup_steps[action] = 2
-    if action == "render_approved":
+    if action in ("render_approved","render_dialogue_preview"):
         setup_steps[action] = 9
     if action in setup_steps:
         # Explicit whole-part preparation or save of progress, never a QA/advance/render pass.
@@ -267,19 +281,24 @@ def central_standard(root, story, part, step=0, action="inspect", window=None, s
                 native_data = {**data, "_projection_shot": shot}
             if action == "prepare_static_prop":
                 native_data = {**native_data, "_static_prop_shot": shot}
+                if material is not None:
+                    if any(row["status"]!="pass_recorded" for row in summary[:3]):
+                        raise ValueError("Complete source, project/cast, and sound before staging this prop material")
+                    native_data={**native_data,"native_existing_static_prop_pbr":material}
             if action == "sync_actor_location":
                 native_data = {**native_data, "_location_shot": shot}
-            if action == "render_approved":
-                native_data = {**data, "_render_approval": {"user_said": user_said, "target": render_target(root, story, part, segment=location)}}
+            if action in ("render_approved","render_dialogue_preview"):
+                preview="dialogue" if action=="render_dialogue_preview" else ""
+                native_data = {**data, "_render_approval": {"user_said": user_said, "target": render_target(root, story, part, segment=location, preview=preview)}}
                 if location:
                     native_data["_workspace_segment"]=location
             if action in ("open_location_merge", "stage_location"):
                 native_data = {**data, "_merge_location": location}
-            opened,receipt=live.request_live(root,native_data,live.policy_from(detailed),mode=action)
+            opened,receipt=live.request_live(root,native_data,live.policy_from(detailed),mode="render_approved" if action=="render_dialogue_preview" else action)
             result["live"]={**opened,"receipt":receipt}
         except (OSError,ValueError,RuntimeError,KeyError,TypeError) as err:
             result["live"]={"status":"blocked","verified":False,"issues":[str(err)]}
-        if action == "render_approved":
+        if action in ("render_approved","render_dialogue_preview"):
             result["notice"] = "Explicit user review for this export. Automatic QA results remain unchanged."
             result["render_authorized"] = result["live"].get("review_source") == "user"
         else:
@@ -470,7 +489,7 @@ def central_standard(root, story, part, step=0, action="inspect", window=None, s
     return result
 
 
-def render_target(root,story,part,segment=""):
+def render_target(root,story,part,segment="",preview=""):
     """Existing part spec owns the whole-part export target."""
     root=Path(root).resolve()
     if not isinstance(story,str) or not story.strip() or story in (".","..") or any(c in story for c in "/\\\\:\\x00"):
@@ -532,14 +551,29 @@ def render_target(root,story,part,segment=""):
             extra["replace_after_verification"]=str(dst)
             extra["old_sha256"]=digest
             dst=dst.with_name("."+segment+"-revision.mp4")
+    if preview:
+        if preview!="dialogue" or segment:raise ValueError("Exact dialogue preview requires the full, canonical project")
+        cards={x["id"]:x for x in spec["shots"]}
+        plan=spec.get("native_dialogue_face") or []
+        ranges=[]
+        for p in plan:
+            card=cards.get(p["shot"],{})
+            if card.get("frames")!=p["frames"] or not any(a["actor"]==p["actor"] and any(b.get("speech",{}).get("mode")=="dialogue" for b in a.get("beats",[])) for a in card.get("acting",[])):
+                raise ValueError("Exact storyboard dialogue windows required")
+            ranges.append(tuple(p["frames"]))
+        if not 1<=len(ranges)<=6 or any(b[0]!=a[1]+1 for a,b in zip(ranges,ranges[1:])) or ranges[-1][1]-ranges[0][0]+1>fps*20:
+            raise ValueError("Dialogue preview must be contiguous and no longer than 20 seconds")
+        first,last=ranges[0][0],ranges[-1][1]
+        dst=dst.with_name(f"ท่อน{part} - ตรวจปากและสีหน้า.mp4")
+        extra={"preview":"dialogue","project_last":end}
     if dst.exists():raise ValueError("Output exists; do not overwrite: "+str(dst))
     return {"output":str(dst),"project":str(project),"first":first,"last":last,"cuts":cuts,"timeline_fps":fps,**extra}
 
 
-def require_render_ready(root, story, part, window, user_approved=False, segment=""):
+def require_render_ready(root, story, part, window, user_approved=False, segment="", preview=""):
     if user_approved:
         import RLPy
-        target = render_target(root, story, part, segment=segment)
+        target = render_target(root, story, part, segment=segment, preview=preview)
         live = _load_helper(Path(root).resolve(), "live_standard")
         title = window.windowTitle()
         if title.rstrip().endswith("*") or live._reported_project_path(RLPy, title) != Path(target["project"]):

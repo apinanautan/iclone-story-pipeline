@@ -93,3 +93,4 @@ def main():
     if not r["passed"]:raise RuntimeError("Camera QA flagged an issue; see the report")
 
 if __name__=="__main__":main()
+

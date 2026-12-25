@@ -18,7 +18,7 @@ APP = ROOT / "scripts" / "ai_iclone.py"
 TIMEOUT = 3600  # one step (render is the longest); Ai-iclone's own steps have their own hard timeouts
 EXIT = {0: "OK", 1: "FAIL", 2: "STOP: tell the user and wait", 3: "AI WORK: do what the card says, then call do_next_step"}
 
-GUIDE = """For user-authorized direct Angelo rendering use angelo_render(inspect, bind if needed, start, status until done) without manual Studio Hub steps. Use skill_info(section="index"), plugin_capabilities and the local canonical skill references. For autonomous production start/resume through central_work_standard. For explicit owner-requested edits use scene_command with workflow={"mode":"manual"} and actual scene and typed target; no planned-name or worksheet-step prerequisite. Existing access and native safety checks apply. Retired Preview is not production. Use typed scene_command and scoped native tools, preserve actual scene/shot and user approval boundaries. Never infer availability from staged source. No arbitrary remote Python. Use Forma for suitable procedural hard-surface geometry and Blender when required. For unfamiliar work or newly installed tools, use studio_tool_select(task,app,limit) for current ranked local candidates. Reuse known routes without redundant discovery; verify actual schema and runtime for selected tools. For fast UI/native route discovery use studio_shortcuts(app,query,context); defaults only, no key execution or bypass. For drawn storyboard plans use storyboard_sketch_generate after the canonical timed shot plan exists; no image credits or live scene changes. Review the draft before choosing canonical board images. """
+GUIDE = """For user-authorized direct Angelo rendering use angelo_render(inspect, bind if needed, start, status until done) without manual Studio Hub steps. Use skill_info(section="index"), plugin_capabilities and the local canonical skill references. For autonomous production start/resume through central_work_standard. For explicit owner-requested edits use scene_command with workflow={"mode":"manual"} and actual scene and typed target; no planned-name or worksheet-step prerequisite. Existing access and native safety checks apply. Retired Preview is not production. Use typed scene_command and scoped native tools, preserve actual scene/shot and user approval boundaries. Never infer availability from staged source. No arbitrary remote Python. Use Forma for suitable procedural hard-surface geometry and Blender when required. Before any task call studio_tool_pick(task): it returns ONE tool to use (numbered list: docs/TOOL_LIST.md). Use studio_tool_select(task,app,limit) only when you need the ranked candidates. Reuse known routes without redundant discovery; verify actual schema and runtime for selected tools. For fast UI/native route discovery use studio_shortcuts(app,query,context); defaults only, no key execution or bypass. For drawn storyboard plans use storyboard_sketch_generate after the canonical timed shot plan exists; no image credits or live scene changes. Review the draft before choosing canonical board images. """
 
 
 
@@ -584,7 +584,19 @@ def studio_tool_select(task: str, app: str = "both", limit: int = 5, workspace: 
         if added:sys.path.remove(str(ROOT))
 
 
-TOOLS = [studio_tool_select, studio_shortcuts, angelo_render, log, status, steps, rules, do_next_step, use_part, new_story, set_range, approve, clean_temp_files, version, plugin_capabilities, central_work_standard, rgb_mocap, scene_command, skill_info, snap_current, storyboard_sketch_generate]
+@_workspace_observed
+def studio_tool_pick(task: str, workspace: dict | None = None) -> str:
+    """Pick ONE Studio Hub tool for a task (Thai/English), with its numbered category, how to use it, a one-line reason and up to 2 alternates. Call this first before any work; use the pick. Read-only: runs nothing, changes no scene. Full numbered list: docs/TOOL_LIST.md."""
+    added=str(ROOT) not in sys.path
+    if added:sys.path.insert(0,str(ROOT))
+    try:
+        from scripts import tool_pick
+        return json.dumps(tool_pick.pick(task),ensure_ascii=False)
+    finally:
+        if added:sys.path.remove(str(ROOT))
+
+
+TOOLS = [studio_tool_pick, studio_tool_select, studio_shortcuts, angelo_render, log, status, steps, rules, do_next_step, use_part, new_story, set_range, approve, clean_temp_files, version, plugin_capabilities, central_work_standard, rgb_mocap, scene_command, skill_info, snap_current, storyboard_sketch_generate]
 
 
 def main() -> None:

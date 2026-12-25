@@ -95,7 +95,7 @@ def wait_desktop_idle(seconds=4,timeout=45):
     return False
 
 def gui(*a):
-    if a[0] in ("open","reopen","sound","lip","prop") and not wait_desktop_idle():
+    if a[0] in ("open","reopen","sound","lip","prop") and not (a[0]=="sound" and "-VerifyExisting" in a) and not wait_desktop_idle():
         say("AI WORK: user is using mouse/keyboard; no foreground command sent. Retry when idle; not a failed production step.")
         sys.exit(3)
     ensure_watch()
@@ -372,7 +372,7 @@ def step_check(S, base):
     motion_variety(S, errs, warns)
     warns += think_warns(S)
     for w in warns: say("WARN: " + w)
-    if errs: fail("\n  ".join([""] + errs))
+    if errs: fail(" | ".join(errs))
     say("OK check: %.2f s, %d lines, %d cast, %d shots" % (end, len(S["lines"]), len(names), len(sh)))
 
 
@@ -384,6 +384,21 @@ def title():
     return r.stdout.strip()
 
 
+def menu_save(mode, path=""):
+    """Real mouse clicks on iClone's visible File > Save Project (As) (scripts/ic8_menu_save.ps1; no shortcut, no save API).
+    User 2026-11-30: "ก็ทำ script ไว้แล้ว" - the program saves through the menu itself instead of asking the AI/user."""
+    ps = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ic8_menu_save.ps1")
+    say("กด File > %s ใน iClone" % ("Save Project As" if mode == "saveas" else "Save Project"))
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps, mode] + ([path] if path else []),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=700)
+        out = (r.stdout + r.stderr).strip()
+    except subprocess.TimeoutExpired:
+        r, out = None, "menu save timed out"
+    say(out.splitlines()[-1] if out else "menu save: no output")
+    return r is not None and r.returncode == 0
+
+
 def step_open(S, base):
     proj = os.path.normpath(S["project"]); t = title()
     if not t: fail("iClone is not running")
@@ -392,8 +407,9 @@ def step_open(S, base):
     if os.path.exists(proj): gui("open", proj)
     else:
         gui("open", os.path.normpath(S["from"]))
-        say("AI WORK: create the new project through iClone File > Save Project As manually, then run Ai-iclone do again: " + proj)
-        sys.exit(3)
+        if not menu_save("saveas", proj):   # user 2026-11-30: the program clicks the visible File menu itself
+            say("AI WORK: create the new project through iClone File > Save Project As manually, then run Ai-iclone do again: " + proj)
+            sys.exit(3)
     say("OK open " + proj)
 
 def step_cast(S, base):
@@ -403,10 +419,22 @@ def step_cast(S, base):
     job(pyjob("open(os.path.join(J,'part_cast.txt'),'w',encoding='utf-8').write('\\n'.join(a.GetName() for a in RLPy.RScene.GetAvatars()))"), "zz_part_cast")
     have = set(open(os.path.join(J, "part_cast.txt"), encoding="utf-8").read().split("\n"))
     need = set(S["cast"]) | set(S.get("hide", []))
+    # cast "outfit": another story character entry whose avatar file is used for this role in this part
+    # (user 2026-11-30: learning-elephant scenes wear plain clothes, no headgear). The loaded file per role is
+    # recorded; a role loaded from a different file is removed from the scene and loaded again.
+    srcf = os.path.join(ROOT, "progress", "%s_%s_outfits.json" % (S["story"], S["part"]))
+    loaded = json.load(open(srcf, encoding="utf-8")) if os.path.exists(srcf) else {}
+    src = {n: story.get("characters", {}).get(S["cast"].get(n, {}).get("outfit", n), {}).get("avatar") for n in need}
+    swap = sorted(n for n in need & have if S["cast"].get(n, {}).get("outfit") and loaded.get(n) != src[n])
+    for n in swap:
+        job(pyjob("for a in [a for a in RLPy.RScene.GetAvatars() if a.GetName()==%r]: RLPy.RScene.RemoveObject(a)\n" % n +
+                  "open(os.path.join(J,'cast_loaded.txt'),'w',encoding='utf-8').write(str(sum(a.GetName()==%r for a in RLPy.RScene.GetAvatars())))" % n), "zz_cast_remove")
+        if rlog("cast_loaded.txt") != "0": fail("old outfit not removed for " + n)
+        have.discard(n); say("OK removed old outfit of " + n)
     todo = sorted(need - have)
     for i, n in enumerate(todo):
         live("cast", 100.0 * i / len(todo), "โหลด %s (%d/%d)" % (n, i + 1, len(todo)))
-        path = story.get("characters", {}).get(n, {}).get("avatar")
+        path = src[n]
         if not path or not os.path.exists(path): fail("avatar source missing for " + n)
         body = ("RLPy.RScene.ClearSelectObjects()\n"
                 "before={a.GetID() for a in RLPy.RScene.GetAvatars()}\n"
@@ -418,6 +446,7 @@ def step_cast(S, base):
         job(pyjob(body), "zz_cast_load")
         if rlog("cast_loaded.txt") != n: fail("cast load not verified for " + n)
         have.add(n); say("OK loaded " + n)
+        loaded[n] = path; json.dump(loaded, open(srcf, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     extra = have - need
     if extra: say("WARN unexpected avatars: " + ", ".join(sorted(extra)))
     say("OK cast " + ", ".join(sorted(need)))
@@ -429,7 +458,36 @@ def step_props(S):
     part 4). Loads a prop once (Import Settings -> watcher presses Convert All), then always re-keys its place."""
     P = S.get("props") or {}
     if not P: return
+    if S.get("ibl"):   # user 2026-12-01: metallic gold needs an environment to reflect, else it renders black
+        ibl = expand(S["ibl"])
+        if not os.path.exists(ibl): fail("ibl image missing: " + ibl)
+        job(pyjob("v=RLPy.RGlobal.GetVisualSettingComponent(); v.SetIBLEnable(True); v.LoadIBLImage(%r)\n" % ibl +
+                  "open(os.path.join(J,'prop_loaded.txt'),'w',encoding='utf-8').write(str(v.IsIBLEnable()))"), "zz_ibl")
+        if rlog("prop_loaded.txt") != "True": fail("IBL not enabled")
+        say("OK IBL " + os.path.basename(ibl))
+    # "sun": {"name": light, "rot": [x, y, z] deg, "mult": k, "color": [r, g, b] 0-1} (user 2026-12-01: palace front
+    # sat in shade and the gold read brown). Always logs the scene lights so the AI can see what it is changing.
+    sun = S.get("sun") or {}
+    job(pyjob("import math\nout=[]\nsun=%r\n" % sun +
+              "for l in RLPy.RScene.FindObjects(RLPy.EObjectType_Light):\n"
+              " ctl=l.GetControl('Transform'); tr=RLPy.RTransform(); ctl.GetValue(T(0),tr)\n"
+              " if sun and l.GetName()==sun.get('name'):\n"
+              "  if 'rot' in sun:\n"
+              "   x,y,z=[math.radians(a)/2 for a in sun['rot']]; cx,sx,cy,sy,cz,sz=math.cos(x),math.sin(x),math.cos(y),math.sin(y),math.cos(z),math.sin(z)\n"
+              "   quat=(sx*cy*cz-cx*sy*sz,cx*sy*cz+sx*cy*sz,cx*cy*sz-sx*sy*cz,cx*cy*cz+sx*sy*sz)\n"
+              "   assert all(math.isfinite(v) for v in quat) and abs(sum(v*v for v in quat)-1)<1e-6, 'invalid light quaternion'\n"
+              "   tr.R().x,tr.R().y,tr.R().z,tr.R().w=quat; ctl.ClearKeys(); ctl.SetValue(T(0),tr); ctl.GetValue(T(0),tr)\n"
+              "   assert abs(abs(sum(v*w for v,w in zip((tr.R().x,tr.R().y,tr.R().z,tr.R().w),quat)))-1)<1e-3, 'light rotation readback invalid'\n"
+              "  if 'mult' in sun: l.SetMultiplier(T(0), float(sun['mult']))\n"
+              "  if 'color' in sun: l.SetColor(T(0), RLPy.RRgb(*sun['color']))\n"
+              " q=tr.R(); mm=None\n"
+              " try: mm=l.GetMultiplier()\n"
+              " except Exception as e: mm=str(e)[:30]\n"
+              " out.append([l.GetName(), type(l).__name__, mm, [round(q.x,3),round(q.y,3),round(q.z,3),round(q.w,3)], [round(tr.T().x),round(tr.T().y),round(tr.T().z)]])\n"
+              "open(os.path.join(J,'lights.txt'),'w',encoding='utf-8').write(json.dumps(out,ensure_ascii=False))"), "zz_lights")
+    say("LIGHTS " + rlog("lights.txt")[:1500])
     for n, c in P.items():
+        c = dict(c, fbx=expand(c["fbx"]))   # {DRIVE} trees (.iTree) etc.
         if not os.path.exists(c["fbx"]): fail("prop file missing: " + c["fbx"])
         x, y, z = c["pos"]; yaw = float(c.get("yaw", 0))
         body = ("import math\nhave=[p for p in RLPy.RScene.GetProps() if p.GetName()==%r]\n" % n +
@@ -447,6 +505,17 @@ def step_props(S):
                 " tr.R().x,tr.R().y,tr.R().z,tr.R().w=q.x,q.y,q.z,q.w\n"
                 # glb2fbx.py writes metres; iClone reads them as cm -> 1/100 size without this
                 " tr.S().x=tr.S().y=tr.S().z=%r; ctl.SetValue(T(0),tr)\n" % float(c.get("scale", 100)) +
+                # "visible": [[t, true/false], ...] (2026-12-01): swap elephant variants (eat / attack / idle) by time
+                "".join(" p.SetVisible(T(%r), %r)\n" % (float(vt), bool(on)) for vt, on in (c.get("visible") or [[0, True]])) +
+                # "pbr": {"<material name part>": {"Metallic": img, "Roughness": img}} (user 2026-12-01: gold = metallic
+                # white + roughness dark; FBX import drops these maps, so load them onto the iClone material every run)
+                "".join(" mc=p.GetMaterialComponent()\n"
+                        " for me in p.GetMeshNames():\n"
+                        "  for mt in mc.GetMaterialNames(me):\n"
+                        "   if %r in mt:\n" % key +
+                        "".join("    mc.LoadImageToTexture(me, mt, RLPy.EMaterialTextureChannel_%s, %r)\n" % (ch, expand(img))
+                                for ch, img in maps.items())
+                        for key, maps in (c.get("pbr") or {}).items()) +
                 "open(os.path.join(J,'prop_loaded.txt'),'w',encoding='utf-8').write(','.join(p.GetName() for p in have))")
         job(pyjob(body), "zz_prop_" + str(abs(hash(n)) % 10000))
         got = rlog("prop_loaded.txt")
@@ -902,6 +971,9 @@ for a in RLPy.RScene.GetAvatars():
             joins.append([kind, round(st, 2), round(g, 2), round(F(c.GetTransitionRange()), 2), round(d[2], 2), round(d[3], 2)])
     w = {}
     for t, names in q['probe']:
+        have = set(fc.GetExpressionNames(""))   # older CC3 face set: same channel under its own name (2026-11-30)
+        alias = {"Mouth_Corner_Pull_L": "Mouth_Smile_L", "Brow_Raise_In_L": "Brow_Raise_Inner_L"}
+        names = [k if k in have else alias.get(k, k) for k in names]
         w[str(t)] = [round(v, 3) for v in fc.GetExpressionWeights(T(t), names)]
     out[n] = {'blink': fc.GetAutoBlinkName(), 'clips': fc.GetClipCount(), 'end': round(max(ends or [0]), 1), 'w': w, 'joins': joins}
 open(os.path.join(J, 'face_check.out.json'), 'w', encoding='utf-8').write(json.dumps(out, ensure_ascii=False))
@@ -964,7 +1036,7 @@ def step_face_check(S, base):
     pd, ld = (os.path.join(J, x) for x in ("pose.done", "lip.done"))
     if any(c.get("who") not in NARR for c in S.get("lines", [])) and os.path.exists(pd) and (not os.path.exists(ld) or os.path.getmtime(ld) < os.path.getmtime(pd)):
         bad.append("pose ran after lip: run `pose --from` so lip sync is redone on top of the face clips")
-    if bad: fail("face_check:" + "".join(chr(10) + "  - " + b for b in bad))
+    if bad: fail("face_check: " + " | ".join(bad))   # one line: the FAIL report used to show an empty message
     say("OK face_check: blink + face motion + feeling on all %d characters (read from iClone)" % len(got))
 
 
@@ -1023,8 +1095,9 @@ def step_ready(S, base):
         proof={"baseline_mtime_ns":os.stat(proj).st_mtime_ns if os.path.isfile(proj) else 0,"started":time.time(),"live_identity":live_project_identity()}
         if not proof["live_identity"]:fail("ready: cannot identify the live iClone session")
         d["ready_menu_save"]=proof;write(g,d)
-        say("AI WORK: click native File > Save Project; do NOT reopen. Run Ai-iclone do. If save fails or is unavailable, and the user authorizes preserving the live video, use Ai-iclone do --render-live.")
-        sys.exit(3)
+        if not menu_save("save", proj):   # full path: the title may show only the file name; user 2026-11-30: real clicks on the visible File > Save Project
+            say("AI WORK: click native File > Save Project; do NOT reopen. Run Ai-iclone do. If save fails or is unavailable, and the user authorizes preserving the live video, use Ai-iclone do --render-live.")
+            sys.exit(3)
     identity=live_project_identity()
     if not identity or (proof.get("live_identity") and proof["live_identity"]!=identity):
         fail("ready: live session changed; do not reopen or render blindly")

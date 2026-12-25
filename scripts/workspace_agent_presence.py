@@ -31,7 +31,7 @@ FRESH_SECONDS=8
 LONG_SECONDS=300
 ACTIVE={"running","starting","started","queued","pending","approval_required"}
 FAIL={"failed","raised","blocked","timed_out","interrupted","result not observed"}
-SOURCE={"ac9_cli","dino_mcp","dino_job","dino_mcp + job","story_mcp","colab_cli","angelo_python","angelo_render_receipt"}
+SOURCE={"trellis_cli","memory_cli","ac9_cli","dino_mcp","dino_job","dino_mcp + job","story_mcp","colab_cli","angelo_python","angelo_render_receipt"}
 READ_TOOLS={"diagnostics","workspace_plan","status","skill_info","plugin_capabilities"}
 READ_ACTIONS={"status","inspect","inspect_sound","inspect_materials","prepare_prompt","producer_next","render_check","health","list","get","read","describe","template","discover","resume"}
 GOAL_BLOCKED={"blocked","delivery_blocked","reconcile_required","no_verified_progress","round_budget_reached","unreadable"}
@@ -65,7 +65,7 @@ def _name(row):
 SHORT_TOOLS={
     "angelo-motion":"Angelo","motionbricks":"MotionBricks","motionbricks-motion":"MotionBricks",
     "formframe":"FormFrame","forma-mesh":"Forma","bda-anchor":"BDA","rigfit-cpu":"RigFit",
-    "ac9-cloth":"AC9","mesh-quality":"Mesh QA","scene_command":"iClone","rgb_mocap":"MoCap","snap_current":"iClone","storyboard_sketch_generate":"Board",
+    "stablegen-trellis2":"TRELLIS.2","studio-shot-memory":"Memory","ac9-cloth":"AC9","ac9-partfit-contact":"PartFit","mesh-quality":"Mesh QA","scene_command":"iClone","rgb_mocap":"MoCap","snap_current":"iClone","storyboard_sketch_generate":"Board",
     "central_work_standard":"Story","iclone_native":"iClone","iclone-pose-views":"iClone QA",
     "CC5 Python Bridge":"CC5","blender_mcp":"Blender","portable_worker":"Worker",
     "gen_image":"Image","safe_hair":"Hair","rustwtm":"System","batch_execute":"Batch",
@@ -190,6 +190,9 @@ def presence(data,*,now=None,target=None,cc5=None):
                 out["label"]="LOCAL "+TEXT[state]
                 out["scope"]+=" · ไม่ยืนยันว่าเป็น Dino"
             out["evidence"]=_text(row.get("job_id") or row.get("call_id") or row.get("id"),100)
+            if row.get("cc5_stage_label"):
+                out["cc5_stage_label"]=_text(row["cc5_stage_label"],56)
+                out["cc5_quality"]=row.get("cc5_quality","")
             out["age"]=max(0,int(now-_n(row.get("at")))) if _n(row.get("at")) else None
             if animated:
                 out["tool_short"]=short_tool(row)
@@ -218,9 +221,15 @@ def presence(data,*,now=None,target=None,cc5=None):
         return row.get("source") in ("angelo_python","angelo_render_receipt") and row.get("angelo_live_verified") is True and row.get("status")=="running"
     def ac9_running(row):
         return (row.get("source")=="ac9_cli" and row.get("ac9_verified") is True
-                and row.get("tool_id")=="ac9-cloth" and row.get("status")=="running")
+                and (row.get("tool_id")=="ac9-cloth" or (row.get("tool_id")=="ac9-partfit-contact" and row.get("operation")=="fit-contact")) and row.get("status")=="running")
+    def memory_running(row):
+        return (row.get("source")=="memory_cli" and row.get("tool_id")=="studio-shot-memory"
+                and row.get("memory_verified") is True and row.get("status")=="running")
+    def trellis_running(row):
+        return (row.get("source")=="trellis_cli" and row.get("tool_id")=="stablegen-trellis2"
+                and row.get("trellis_verified") is True and row.get("status")=="running")
     def priority(row):
-        return (bool(ac9_running(row) or angelo_running(row) or sketch_running(row) or (row.get("job_state")=="running" and row.get("job_id"))),
+        return (bool(trellis_running(row) or memory_running(row) or ac9_running(row) or angelo_running(row) or sketch_running(row) or (row.get("job_state")=="running" and row.get("job_id"))),
                 row.get("status")=="approval_required",_time(row))
     if pool:
         row=max(pool,key=priority);age=now-_n(row.get("at"))
@@ -230,8 +239,16 @@ def presence(data,*,now=None,target=None,cc5=None):
         name=_name(row);since=_stamp(row.get("at"))
         if row.get("status")=="approval_required":
             return result("waiting",name+" · รออนุมัติ",row)
+        if trellis_running(row):
+            view=result("working",_text(row.get("trellis_stage"),65) or "TRELLIS.2",row,True)
+            v=row.get("trellis_percent")
+            view.update(activity_kind="image",trellis_stage=_text(row.get("trellis_stage"),65),
+                        trellis_percent=v if type(v) is int and 0<=v<=100 else None)
+            return view
+        if memory_running(row):
+            return result("working","กำลังใช้ Memory",row,True)
         if ac9_running(row):
-            view=result("checking" if row.get("activity_mode")=="check" else "working",name+" · AC9",row,True)
+            view=result("checking" if row.get("activity_mode")=="check" else "working",name, row,True)
             view.update(activity_kind="cloth",activity_mode=row.get("activity_mode"))
             return view
         if age>LONG_SECONDS and not recent_output and not angelo_running(row):
@@ -264,6 +281,11 @@ def presence(data,*,now=None,target=None,cc5=None):
             return result("completed","ผลทดลองสองรอบผ่าน receipt · ไม่ใช่การส่งมอบงานผลิต")
         if trial_fresh and tr.get("status")=="ready" and base["scheduler"]=="scheduled_snapshot":
             return result("scheduled","พบเวลานัดจาก snapshot สำหรับ Goal ทดลอง · ยังไม่ยืนยันการกลับมารัน")
+    cc5_verified=next((r for r in (local if selected else rows) if r.get("cc5_quality") in ("passed","failed")
+                       and 0<=now-_n(r.get("finished_at"))<=120),None)
+    if cc5_verified and (not latest or cc5_verified is latest or _time(cc5_verified)>=_time(latest)):
+        return result("completed" if cc5_verified["cc5_quality"]=="passed" else "blocked",
+                      cc5_verified["cc5_stage_label"],cc5_verified)
     if latest and latest.get("status") in FAIL:
         return result("blocked",_name(latest)+" · ผลล่าสุด "+_text(latest.get("status"),40),latest)
     if latest and latest.get("status") in ("cancelled","canceled"):
@@ -348,10 +370,17 @@ def next_animation_frame(frame,state,animated,next_break):
 
 
 def visible_activity_data(data):
-    """Retired Goal/trial displays never substitute for actual tool activity."""
+    """Project the job badge without changing diagnostics or history."""
     g=data.get("producer_goal") or {}
     preserve=bool(g.get("lease") or g.get("status") in ("in_flight","pause_requested","reconcile_required","unreadable"))
-    return {**data,"producer_goal":g if preserve else {"status":"no_goal"},"producer_trial":{},"producer_schedule":{}}
+    def balance_probe(row):
+        if not isinstance(row,dict) or row.get("source")!="colab_cli" or row.get("tool")!="colab_l4":
+            return False
+        params=row.get("parameters")
+        return isinstance(params,dict) and params.get("action")=="hourly_balance"
+    rows=[row for row in (data.get("activity") or []) if not balance_probe(row)]
+    return {**data,"activity":rows,"producer_goal":g if preserve else {"status":"no_goal"},
+            "producer_trial":{},"producer_schedule":{}}
 
 
 def confirmed_working(view):
@@ -420,14 +449,20 @@ def mascot_caption(view,idle_seconds=None):
     if confirmed_working(view):
         op=view.get("angelo_operation")
         if op:
-            label={"kimodo_generate":"Angelo: Kimodo","rig_prepare":"Angelo: Rig","retarget_export":"Angelo: Retarget","fbx_verify":"Angelo: FBX QA","prepare":"Angelo: เตรียมเรนเดอร์","render_frames":"Angelo: Render","encode_video":"Angelo: Encode"}.get(op,"Angelo")
-            percent=(view.get("angelo_progress") or {}).get("percent")
-            if op=="render_frames" and type(percent) is int:label+=f" {percent}%"
+            label={"kimodo_generate":"Angelo: Kimodo","rig_prepare":"Angelo: Rig","retarget_export":"Angelo: Retarget","iclone_motion":"Angelo: iClone","fbx_verify":"Angelo: FBX QA","prepare":"Angelo: เตรียมเรนเดอร์","render_frames":"Angelo: Render","encode_video":"Angelo: Encode"}.get(op,"Angelo")
+            live=view.get("angelo_progress") or {};percent=live.get("percent")
+            if type(live.get("step")) is int and type(live.get("steps")) is int:
+                label=f"ขั้น {live['step']}/{live['steps']}"+(" · "+_text(live.get("name"),24) if live.get("name") else "")
+            if type(percent) is int and 0<=percent<=100:label+=f" {percent}%"
             return label
         name=view.get("tool_short") or ""
         kind=view.get("activity_kind")
         noun=ACTIVITY_LABELS.get(kind,"")
         mode=view.get("activity_mode")
+        if name=="Memory":return "กำลังใช้ Memory"
+        if name=="TRELLIS.2":
+            pct=view.get("trellis_percent")
+            return f"TRELLIS.2 · {pct}%" if type(pct) is int else "กำลังใช้ TRELLIS.2"
         if kind=="storyboard":
             # The dedicated icon already identifies Board; prioritize the full Thai phrase.
             if mode=="check" or view.get("state")=="checking":return CHECK_PREFIX+noun
@@ -441,7 +476,7 @@ def mascot_caption(view,idle_seconds=None):
             label=RUNNING_PREFIX+"\u0e17\u0e33\u0e07\u0e32\u0e19 "+noun
         else:label=RUNNING_PREFIX+"\u0e17\u0e33\u0e07\u0e32\u0e19"
         return label+(" \u00b7 "+name if name else "")
-    if view.get("state") in ("quiet","returned") and idle_seconds is not None and idle_seconds>=0 and idle_seconds%12<2:
+    if view.get("state") in ("quiet","returned") and idle_seconds is not None and idle_seconds>=0 and idle_seconds%40<1.5:
         return "\u0e27\u0e48\u0e32\u0e07"
     return ""
 
@@ -453,11 +488,26 @@ def mascot_status_card(view,data=None,idle_seconds=None):
     tool=view.get("observed_tool","")
     other=view.get("other_scope",False)
     color=PALETTE.get(state,PALETTE["quiet"])
+    stage=view.get("cc5_stage_label")
+    if stage:
+        quality=view.get("cc5_quality")
+        if quality in ("passed","failed"):
+            return ("ผ่าน" if quality=="passed" else "ยังไม่ผ่าน"),stage,"qa",color
+        if confirmed_working(view):
+            return ("กำลังตรวจ" if state=="checking" else "กำลังทำงาน"),stage,"cloth",color
+        if state=="returned":
+            return "เสร็จขั้นนี้ · รอตรวจ",stage,"cloth",color
     if confirmed_working(view):
         kind=view.get("activity_kind") or "code"
         title=("กำลังตรวจ" if state=="checking" else "กำลังทำงาน")
         if other:title="งานอื่น · "+("ตรวจ" if state=="checking" else "กำลังรัน")
-        if tool:title+=" · "+tool
+        if tool=="TRELLIS.2":
+            pct=view.get("trellis_percent")
+            title=f"TRELLIS.2 · {pct}%" if type(pct) is int else "กำลังใช้ TRELLIS.2"
+            return title,view.get("trellis_stage",""),"image",color
+        if tool=="Memory":title="กำลังใช้ Memory"
+        elif tool=="PartFit":title="PartFit · ฟิตจุดชน"
+        elif tool:title+=" · "+tool
         detail=action or mascot_caption(view)
         return title,("" if detail==title else detail),kind,color
     if state=="waiting":
@@ -470,11 +520,12 @@ def mascot_status_card(view,data=None,idle_seconds=None):
     elif state=="scheduled":title="รอรอบงาน"
     elif state=="completed":title="ได้รับผล"
     else:
-        browser=supervisor_caption(data or {})
-        if browser:return browser,"สถานะเบราว์เซอร์ · ไม่ยืนยันงานรัน","","#593780"
-        return ("ยังไม่พบงานรัน" if mascot_caption(view,idle_seconds) else ""),"","","#593780"
+        # Keep the existing idle styling stable. Browser presence is not a job.
+        return ("ว่าง" if idle_seconds is None or 0<=idle_seconds and idle_seconds%40<1.5 else ""),"","","#593780"
     if other:title="งานอื่น · "+title
     if tool=="AC9":title+=" · AC9"
+    if tool=="Memory" and state=="returned":title="ใช้ Memory แล้ว"
+    if tool=="TRELLIS.2" and state=="returned":title="TRELLIS.2 · ได้ GLB แล้ว"
     if not action and tool:action=tool
     return title,action,"",color
 
@@ -857,8 +908,6 @@ class PresencePanel(ttk.Frame):
         decorative=idle and not supervisor_caption(self.snapshot)
         if decorative and self._companion_text and now<self._companion_until:
             caption=self._companion_text;action="";icon="";color="#593780"
-        elif decorative and self._motion_player.plan is not None:
-            caption="";action="";icon=""
         if (caption,action,icon,color)!=(self._bubble,self._action,self._activity_icon,self._bubble_color):
             self._bubble,self._action,self._activity_icon,self._bubble_color=caption,action,icon,color
             self._layout_caption(caption,icon,action,color)
@@ -871,8 +920,9 @@ class PresencePanel(ttk.Frame):
         self.canvas.delete("activity_icon")
         self.canvas.itemconfigure("bubble",state="normal" if caption else "hidden")
         if not caption:return
-        self.canvas.itemconfigure(self._pill,fill=color)
-        self.canvas.itemconfigure(self._pointer,fill=color)
+        # Preserve the original Dino bubble paint; status supplies text only.
+        self.canvas.itemconfigure(self._pill,fill="#593780")
+        self.canvas.itemconfigure(self._pointer,fill="#593780")
         center=94
         extra=19 if icon else 0
         head_y=12 if action else BADGE_H-18

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class PortableTools(unittest.TestCase):
     def test_snapshot_is_portable_and_complete(self):
         routes = portable.manifest(ROOT)["tools"]
-        self.assertEqual(200, len({r["id"] for r in routes}))
+        self.assertEqual(211, len({r["id"] for r in routes}))
         self.assertTrue(all(dep in portable.PROVIDERS for r in routes for dep in r["requires"]))
         for r in routes:
             self.assertNotIn("\\", r.get("relative", ""))
@@ -29,7 +29,7 @@ class PortableTools(unittest.TestCase):
                 "STUDIO_HUB_CC5_ROOT": str(root/"missing-kit"),
                 "STUDIO_HUB_FORMFRAME_ROOT": str(root/"missing-form"), "ANGELO_EXE": str(root/"no.exe")}):
                 rows = {r["id"]: r for r in catalog.index(ROOT, {}, None, root/"no-dino")}
-        self.assertEqual(200, sum("installation" in r for r in rows.values()))
+        self.assertEqual(211, sum("installation" in r for r in rows.values()))
         self.assertIn("https://openfashion-labs", portable.setup_text(rows["ac9-cloth"]))
         self.assertTrue(rows["ac9-cloth"]["installation"]["install_url"].endswith("/install/"))
         self.assertNotIn("RGBMoCap", rows["mcp:story:central_work_standard"]["command"])

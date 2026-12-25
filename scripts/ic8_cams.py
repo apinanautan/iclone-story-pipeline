@@ -71,11 +71,13 @@ def campos(cam, s):
     return (tr.T().x, tr.T().y, tr.T().z)
 
 
-def dof(cam, s, pos, tgt, on):
+def dof(cam, s, pos, tgt, on, opts=None):
+    opts = opts or {}
     d = RLPy.RCameraDofData(); d.SetEnable(on)
     if on:
-        d.SetFocus(math.dist(pos, tgt)); d.SetRange(55); d.SetFarTransitionRegion(100); d.SetNearTransitionRegion(70)
-        d.SetFarBlurScale(1); d.SetNearBlurScale(1)
+        # user 2026-12-01: blur only the far background, never a character/elephant: wide sharp zone, soft far blur, no near blur
+        d.SetFocus(math.dist(pos, tgt) + float(opts.get("focus_offset", 0))); d.SetRange(float(opts.get("range", 160))); d.SetFarTransitionRegion(float(opts.get("far_transition", 400))); d.SetNearTransitionRegion(150)
+        d.SetFarBlurScale(float(opts.get("far_blur", 0.5))); d.SetNearBlurScale(0)
     k = RLPy.RKey(); k.SetTime(T(s)); cam.AddDofKey(k, d)
 
 
@@ -249,6 +251,8 @@ try:
         new = [c.x, c.y, mx.z - s.get("face_drop", 15)]
         dv = [new[k] - s["target"][k] for k in range(3)]
         s["pos"] = [s["pos"][k] + dv[k] for k in range(3)]; s["target"] = new
+        for k2 in ("pos2", "target2"):   # cinematic end key follows the same face correction
+            if s.get(k2): s[k2] = [s[k2][k] + dv[k] for k in range(3)]
         LOG.append("shot %d subject %s -> target %s" % (i + 1, s["subject"], [round(v) for v in new]))
     for i, s in enumerate(p["shots"]):
         if repair_only and i+1 not in repair_only: continue
@@ -260,8 +264,15 @@ try:
         LIVE(20 + 10.0 * i / len(p["shots"]), "คีย์กล้อง ช็อต %d/%d" % (i + 1, len(p["shots"])))
         c0 = s["pos"]; tg = s["target"]; d = math.dist(c0, tg); m = move_cm(s, d)
         c1 = [c0[k] + (tg[k] - c0[k]) * m / d for k in range(3)]
-        key(cam, a, c0, tg, s["focal"]); key(cam, stop, c1, tg, s["focal"])
-        dof(cam, a, c0, tg, not (s.get("wide") or s.get("no_dof"))); dof(cam, stop, c1, tg, not (s.get("wide") or s.get("no_dof")))
+        tg1 = tg
+        if s.get("pos2"): c1, tg1 = s["pos2"], s.get("target2", tg)   # 2026-12-01 cinematic move: crane/track/orbit end key
+        aim_offset = s.get("aim_offset")
+        if aim_offset:
+            tg = [a + b for a,b in zip(tg, aim_offset)]
+            tg1 = [a + b for a,b in zip(tg1, aim_offset)]
+        key(cam, a, c0, tg, s["focal"]); key(cam, stop, c1, tg1, s.get("focal2", s["focal"]))
+        on = not (s.get("wide") or s.get("no_dof") or s.get("coverage") in ("establishing", "action", "two_shot", "insert"))  # no blur on far/group shots
+        dof(cam, a, c0, tg, on, s.get("dof")); dof(cam, stop, c1, tg1, on, s.get("dof"))
         if not repair_only: RLPy.RScene.AddSwitchCameraKey(T(a), cam)
         LOG.append("shot %d %s %.1f-%.1f focal %d move %+d" % (i + 1, cam.GetName(), a, b, s["focal"], m))
     import glob as _g
@@ -282,6 +293,7 @@ try:
         stop = b - fr if i < len(p["shots"]) - 1 else b
         c0 = s["pos"]; tg = s["target"]; d = math.dist(c0, tg); m = move_cm(s, d)
         c1 = [c0[k] + (tg[k] - c0[k]) * m / d for k in range(3)]
+        if s.get("pos2"): c1 = s["pos2"]
         for tag, t in times:
             # Settle BEFORE every still (user 2026-11-20: stills flip-flopped between frames because RenderImage
             # ran before iClone finished evaluating the new time -> stale camera/pose in the picture).

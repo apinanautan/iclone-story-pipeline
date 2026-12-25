@@ -118,3 +118,5 @@ def audit_scene(bpy,scene,first,last,actor=None):
         return dict(status="warn" if issues else "no_flags",checked_frames=len(tested),checks=checks,metrics=[ribbon(m) for m in metrics.values()],issues=issues)
     except (KeyError,TypeError,ValueError,AttributeError,IndexError) as exc:
         return {"status":"incomplete","reason":str(exc),"issues":[]}
+
+

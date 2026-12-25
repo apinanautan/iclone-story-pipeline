@@ -7,10 +7,11 @@ import sys
 import uuid
 
 if __package__:
-    from . import workspace_angelo_activity as activity, workspace_portable_tools as portable
+    from . import workspace_angelo_activity as activity, workspace_portable_tools as portable, ac9_partfit_contact as partfit
 else:
     import workspace_angelo_activity as activity
     import workspace_portable_tools as portable
+    import ac9_partfit_contact as partfit
 
 ROOT = Path(__file__).resolve().parents[1]
 CC = portable.cc5_root(ROOT)
@@ -62,6 +63,8 @@ python scripts/AC9.py setup | next | checklist | status | cmd N
 python scripts/AC9.py init --source FILE --age YEARS [--keep-bottom CLOTH]
 python scripts/AC9.py --label LABEL start N | run | done N --note TEXT | fail N --note TEXT | skip N --note TEXT
 python scripts/AC9.py --label LABEL angelo <script.py in current run>
+python scripts/AC9.py --label LABEL fit-contact  # resume recorded AC9 → PartFit handoff
+python scripts/AC9.py --label LABEL run  # wear: reads wear_request.json and runs native checks automatically
 python scripts/AC9.py --label LABEL capture AVATAR_ID CLOTH_ID "Stand Pose_F"
 python scripts/AC9.py audit
 ตรวจหลักฐานก่อน done ทีละขั้น ใช้ run เฉพาะขั้นสคริปต์ หยุดให้ตรวจภาพและขออนุมัติที่ Preview กำหนด"""
@@ -119,6 +122,22 @@ def dispatch(args, job):
     return OWNER+args,CC
 
 
+def _wear_module():
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec=spec_from_file_location("shared_cc5_wear",GP/"wear_workflow.py")
+    m=module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def wear_request(job,step,**kwargs):
+    return _wear_module().wear_request(job,step,**kwargs)
+
+
+def run_wear(job,step):
+    return _wear_module().run_wear(job,step)
+
+
 def main(argv):
     args = list(argv or ["next"])
     if args[0] in ("--help","help","-h"):
@@ -150,11 +169,20 @@ def main(argv):
     activity._event(ROOT,"workspace_tool_started",**fields)
     code = 1
     try:
+        if op=="fit-contact":
+            if len(args)!=1:raise ValueError("fit-contact takes no extra arguments")
+            dispatch(["next"],job)  # validate current Preview scope and AC9 pattern
+            partfit.run(job,mandatory=True)
+            code=0
+            return code
         if not job.get("registered") and reading and op!="audit":
             print(HELP)
             code=0
             return code
         cmd,cwd = dispatch(args,job)
+        if op=="run" and key=="wear":
+            code=run_wear(job,step)
+            return code
         if args==["checklist","--json"]:
             for row in job["steps"]:
                 row["ac9_check"]=DETAILS.get(row["key"],row["title"])
@@ -175,7 +203,15 @@ def main(argv):
             print(response.get("log",""))
             code=0 if response.get("status")=="ok" else 1
         else:
+            if op=="done" and key=="wear":
+                wear_request(job,step,require_bound=True)
+            if op=="done" and key=="ai_3d":
+                partfit.run(job)  # receipts stay in this round; never marks the stage done itself
             code = subprocess.run(cmd,cwd=cwd,env=ENV).returncode
+            if code==0 and op=="angelo" and key=="ai_3d":
+                code=1  # failures in the automatic handoff must be visible to the caller
+                partfit.run(job,producer=args[1])
+                code=0
         return code
     finally:
         activity._event(ROOT,"workspace_tool_finished",**fields,
@@ -185,5 +221,6 @@ def main(argv):
 if __name__=="__main__":
     try:
         raise SystemExit(main(sys.argv[1:]))
-    except (OSError,ValueError,IndexError,KeyError,subprocess.TimeoutExpired) as error:
+    except (OSError,ValueError,IndexError,KeyError,subprocess.SubprocessError) as error:
         sys.exit("AC9: "+str(error))
+

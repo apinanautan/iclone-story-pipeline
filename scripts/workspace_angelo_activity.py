@@ -13,18 +13,27 @@ import uuid
 from pathlib import Path
 
 STAGES={
-    "kimodo_generate":("Kimodo","motion","edit",420),
+    "kimodo_generate":("Kimodo","motion","edit",3600),
     "rig_prepare":("CC Rig","motion","edit",270),
-    "retarget_export":("Retarget/FBX","motion","edit",270),
+    "retarget_export":("Retarget/FBX","motion","edit",3600),
+    "iclone_motion":("ใส่ท่าใน iClone","motion","edit",1800),
     "fbx_verify":("FBX QA","qa","check",270),
     "anatomy_check":("ตรวจข้อมือ นิ้ว และเท้า","qa","check",600),
     "camera_check":("ตรวจกล้องและจุดตัด","qa","check",420),
     "hand_contact_check":("ตรวจมือทะลุพร็อพ","qa","check",600),
+    "cc5_collar_fit":("Angelo · ฟิตคอเสื้อ","cloth","edit",600),
+    "cc5_sleeve_fit":("Angelo · ฟิตปลายแขน/รักแร้","cloth","edit",600),
+    "cc5_press_cloth":("Angelo · เก็บรอยยับผ้า","cloth","edit",600),
+    "cc5_fit_review":("Angelo · ตรวจชุด 4 ท่า","qa","check",600),
+    "cc5_prefit_review":("Angelo · ตรวจจุดทะลุ","cloth","check",600),
 }
 RENDER_PHASES={"starting":"prepare","rendering":"render_frames","encoding":"encode_video"}
 TERMINAL={"done":"completed","failed":"failed","cancelled":"cancelled"}
 SOURCE="angelo_python"
 TOOLS={"anatomy_check":"angelo-anatomy-check","camera_check":"angelo-camera-check","hand_contact_check":"angelo-hand-contact"}
+
+CC5_STEPS={k:v[0] for k,v in STAGES.items() if k.startswith("cc5_")}
+TOOLS.update({k:"cc5-garment" for k in CC5_STEPS})
 
 def process_stamp(pid):
     """Read-only Windows creation time and liveness; PID reuse is rejected."""
@@ -67,6 +76,17 @@ def _event(root,event,**fields):
         with path.open("ab",buffering=0) as f:return f.write(line)==len(line)
     except (OSError,ValueError,TypeError):return False
 
+class Outcome(dict):
+    """Result summary plus tick(): report real progress of the same running call."""
+    def __init__(self,send):
+        super().__init__();self._send=send;self._last=None;self._at=0.
+    def tick(self,label=None,**progress):
+        value=(label,tuple(sorted(progress.items())));now=time.monotonic()
+        same_label=self._last is not None and self._last[0]==label
+        if value==self._last or (same_label and now-self._at<1):return
+        self._last=value;self._at=now
+        self._send(label,progress)
+
 @contextlib.contextmanager
 def observe(root,stage,*,scope=None):
     """Wrap an existing synchronous stage; do not alter its return or exception."""
@@ -76,7 +96,10 @@ def observe(root,stage,*,scope=None):
             "parameters":{"action":stage},**identity()}
     t=time.monotonic()
     _event(root,"workspace_tool_started",**fields)
-    result={}
+    def send(label,progress):
+        if label:fields["scope"]={**fields["scope"],"label":label}
+        _event(root,"workspace_tool_started",**fields,progress=progress)
+    result=Outcome(send)
     try:
         yield result
     except BaseException as exc:
@@ -99,7 +122,21 @@ def mark_stage(row,now,stamp=None):
     row.pop("angelo_live_verified",None)
     if row.get("source")!=SOURCE:return
     stage=row.get("operation")
-    if not isinstance(stage,str) or stage not in STAGES or row.get("tool_id")!=TOOLS.get(stage,"angelo-motion") or row.get("finished_at"):return
+    if not isinstance(stage,str) or stage not in STAGES or row.get("tool_id")!=TOOLS.get(stage,"angelo-motion"):return
+    if stage in CC5_STEPS:
+        ctx=row.get("scope") or {}
+        if ctx.get("workflow")!="cc5" or not all(ctx.get(k) for k in ("story","actor","step")):return
+        row["cc5_stage_label"]=CC5_STEPS[stage]
+        val=row.get("summary") or {}
+        verified=(stage=="cc5_fit_review" and bool(row.get("finished_at"))
+                  and type(val.get("checked_poses")) is int and val["checked_poses"]==4
+                  and isinstance(val.get("evidence_sha256"),str)
+                  and re.fullmatch(r"[a-f0-9]{64}",val["evidence_sha256"]))
+        if verified and val.get("passed") is True and row.get("status")=="completed":
+            row["cc5_quality"]="passed"
+        elif verified and val.get("passed") is False and row.get("status")=="failed":
+            row["cc5_quality"]="failed"
+    if row.get("finished_at"):return
     start=row.get("at")
     if type(start) not in (int,float) or not 0<=now-start<=STAGES[stage][3]:
         row["status"]="result not observed";return

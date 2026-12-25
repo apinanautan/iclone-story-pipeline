@@ -18,6 +18,7 @@ Project saving is intentionally disabled here. Use iClone's visible File > Save 
 param([Parameter(Position=0)][string]$Cmd='shot',[Parameter(Position=1)][string]$A1,[Parameter(Position=2)][string]$A2,
       [Parameter(Position=3)][string]$A3,[Parameter(Position=4)][string]$A4,[switch]$Replace,[switch]$VerifyExisting,[switch]$DeferTrim,[switch]$Discard,[string]$Publish,[string]$Shots,[int]$Width=1920,[int]$Height=1080)
 $ErrorActionPreference='Stop'
+
 $J   = Join-Path $env:LOCALAPPDATA 'Tidmunz Studio\snapgen_data\ic8_jobs'
 $RUN = Join-Path $J 'run'
 $SCR = $PSScriptRoot
@@ -150,6 +151,19 @@ function PressButton([string]$rx){
     if($b){ try{$b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}catch{ $q=$b.Current.BoundingRectangle; Click ($q.X+$q.Width/2) ($q.Y+$q.Height/2) }; return $true } }
   $false
 }
+function AnswerApplyAudio {   # iClone "Apply Audio" popup: choose the Sound Track radio, then press Apply
+  $A=[Windows.Automation.AutomationElement]
+  foreach($h in (IcloneWindows)){ try{$w=$A::FromHandle($h)}catch{continue}; $r=$w.Current.BoundingRectangle; if($r.Width -gt 1300 -or $r.Height -gt 1000){continue}
+    $all=$w.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+    $snd=$all|?{$_.Current.Name.Trim() -eq 'Sound Track'}|select -First 1
+    $ap=$all|?{$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name.Trim() -eq 'Apply'}|select -First 1
+    if(-not ($snd -and $ap)){continue}
+    try{$snd.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()}catch{ $q=$snd.Current.BoundingRectangle; Click ($q.X+8) ($q.Y+$q.Height/2) }
+    Start-Sleep -Milliseconds 300
+    try{$ap.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()}catch{ $q=$ap.Current.BoundingRectangle; Click ($q.X+$q.Width/2) ($q.Y+$q.Height/2) }
+    return $true }
+  $false
+}
 function SaveRoot { try { (Get-Content (Join-Path $env:LOCALAPPDATA 'Tidmunz Studio\snapgen_data\ic8_jobs\paths.json') -Raw -Encoding UTF8 | ConvertFrom-Json).SAVE } catch { Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'iClone Story Save' } }   # this PC's {SAVE} (scripts/paths.py)
 function CurrentFile { $t=Title; if($t -match 'iClone 8 - (.+?)( \*)?$'){ $n=$Matches[1]; Get-ChildItem (SaveRoot) -Recurse -Filter $n -ErrorAction SilentlyContinue|sort LastWriteTime -Desc|select -First 1 } }
 # user 2026-11-22: hidden timestamped backups in ic8_jobs\backup filled the disk (90+ GB). Now ONE visible copy
@@ -193,7 +207,7 @@ try {
     $guardMutex=New-Object Threading.Mutex($false,'Local\AiIcloneGuiSingleFlight')
     try{$guardHeld=$guardMutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$guardHeld=$true}
     if(-not $guardHeld){Fail 'another iClone command is running; no overlapping command sent'}
-    if($Cmd -in @('job','render','switch','tozero')){WaitReady -NeedsWatcher}else{Front|Out-Null; WaitReady}
+    if(($Cmd -eq 'sound' -and $VerifyExisting) -or $Cmd -in @('job','render','switch','tozero')){WaitReady -NeedsWatcher}else{Front|Out-Null; WaitReady}
   }
 switch($Cmd){
  'shot'   { Shot }
@@ -237,8 +251,14 @@ switch($Cmd){
             $soundCode=Get-Content (Join-Path $SCR 'ic8_sound_tracks.py') -Raw -Encoding UTF8
             function SoundProbe([string]$mode){
               $receipt=Join-Path $J 'sound_tracks.json'
+              $prefix="SOUND_MODE='"+$mode+"'"+[Environment]::NewLine
+              if($mode -eq 'select'){
+                $snapshot=Get-Content -LiteralPath $receipt -Raw -Encoding UTF8
+                $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($snapshot))
+                $prefix+="SOUND_SELECTION_SNAPSHOT='"+$encoded+"'"+[Environment]::NewLine
+              }
               Remove-Item -LiteralPath $receipt -ErrorAction SilentlyContinue
-              Job ("SOUND_MODE='"+$mode+"'"+[Environment]::NewLine+$soundCode) ("zz_sound_"+$mode) | Out-Null
+              Job ($prefix+$soundCode) ("zz_sound_"+$mode) | Out-Null
               if($mode -notin @('prepare','reveal')){
                 if(-not (Test-Path $receipt)){Fail 'sound inventory missing'}
                 $r=Get-Content -LiteralPath $receipt -Raw -Encoding UTF8|ConvertFrom-Json
@@ -250,11 +270,16 @@ switch($Cmd){
                 Fail ("audio inventory incomplete; no blind import or delete: "+($r|ConvertTo-Json -Depth 7 -Compress))
               }
             }
-            SoundProbe 'prepare'; $before=SoundProbe 'probe'
+            if(-not $VerifyExisting){ SoundProbe 'prepare' }; $before=SoundProbe 'probe'
             if(@($before.uncertain).Count){
               SoundProbe 'reveal'; $before=SoundProbe 'probe'
             }
             RequireSoundInventory $before
+            # rule 2026-11-27: do not import the sound again when it is already right. If the only audio is one
+            # Project Sound clip with this wav's name at frame 0 / 100 %, verify it instead of delete + re-import.
+            $one=@($before.clips); $nm=[IO.Path]::GetFileNameWithoutExtension($A1)
+            if($Replace -and $one.Count -eq 1 -and $one[0].project -and $one[0].name -ceq $nm -and [Math]::Abs([double]$one[0].x) -lt 0.01 -and $one[0].speed -eq 100){
+              Say "existing Project Sound already correct ($nm): verify, no delete/import"; $VerifyExisting=$true }
             if($VerifyExisting){
               $clips=@($before.clips); $name=[IO.Path]::GetFileNameWithoutExtension($A1)
               if($clips.Count -ne 1 -or -not $clips[0].project -or $clips[0].name -cne $name -or [Math]::Abs([double]$clips[0].x) -ge 0.01 -or $clips[0].speed -ne 100){
@@ -272,7 +297,12 @@ switch($Cmd){
               $empty=SoundProbe 'probe'; RequireSoundInventory $empty
               if(@($empty.clips).Count){Fail 'old audio remains; no import sent'}
             }
-            Keys @($CTRL) 0x49; FillDialog $A1; Start-Sleep 3
+            # user 2026-11-30: a selected avatar makes iClone ask "Apply Audio: Voice Track / Sound Track" and the
+            # modal popup blocks the watcher. Deselect first; if the popup still comes, pick Sound Track + Apply.
+            Job (Py "try:`n    RLPy.RScene.ClearSelectObjects()`nexcept Exception as e:`n    print('deselect',e)") 'zz_sound_deselect' | Out-Null
+            Keys @($CTRL) 0x49; FillDialog $A1
+            for($i=0;$i -lt 20;$i++){ Start-Sleep -Milliseconds 500; if(AnswerApplyAudio){ Say 'answered Apply Audio: Sound Track'; break } }
+            Start-Sleep 3
             $after=SoundProbe 'probe'; RequireSoundInventory $after; $clips=@($after.clips); $name=[IO.Path]::GetFileNameWithoutExtension($A1)
             if($clips.Count -ne 1 -or -not $clips[0].project -or $clips[0].name -cne $name -or [Math]::Abs([double]$clips[0].x) -ge 0.01 -or $clips[0].speed -ne 100){
               Fail ("sound not verified; no second import: "+($after|ConvertTo-Json -Depth 7 -Compress))

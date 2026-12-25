@@ -225,3 +225,4 @@ if __name__=="__main__":
         print(json.dumps({"dry_run":True,"model":"ExMR","stages":CLIP_STAGES}))
     else:
         print(json.dumps(run_clip_fbx(a.clip,a.fbx,lambda stage:print(stage,flush=True)),ensure_ascii=False))
+

@@ -544,3 +544,4 @@ if __name__ == '__main__':
         _worker(sys.argv[2])
     else:
         render_scene()
+

@@ -29,54 +29,119 @@ def policy_from(text):
 def xyz(v):
     return [round(float(getattr(v,k)),3) for k in "xyz"]
 
+def has_cast_plan(shot):
+    plan=shot.get("acting")
+    return isinstance(plan,list) and (bool(plan) or bool(str(shot.get("no_cast_reason") or "").strip()))
+
 def native_playback(G,S,C,app,window,title,T,fps,shots,objects,actors):
     """Real playback; never fill skipped frames with seek values or duplicate samples."""
     first=shots[0]["frames"][0];last=shots[-1]["frames"][1]
-    if any(not isinstance(s.get("acting"),list) or not s["acting"] for s in shots):
+    if any(not has_cast_plan(s) for s in shots):
         return {"complete":False,"reason":"Missing storyboard cast/action plan","samples":[]}
-    old=G.GetTime();rows=[];state={"playing_seen":False,"error":None}
-    loop=C.QEventLoop();timer=C.QTimer();timer.setTimerType(C.Qt.PreciseTimer);timer.setInterval(10)
-    started=time.monotonic();limit=5*(last-first+1)/fps+25
+    import RLPy as R
+    import gc
+    old=G.GetTime();rows=[];state={"playing_seen":False,"error":None,"busy":False,"caught":False,"seg_playing":False,"end":last}
+    gc_was_on=gc.isenabled();gc.disable()
+    timer=None;loop=None;active={"on":False};cb=None;cid=None
+    started=time.perf_counter();limit=5*(last-first+1)/fps+25
+    allowed=max(1,math.ceil(fps/30.));win_span=round(fps*2);overlap=max(8,allowed+6)
     def quat(x):return [round(float(getattr(x,k)),6) for k in "xyzw"]
+    def append_row(f,playing):
+        work_started=time.perf_counter()
+        shot=next(s for s in shots if s["frames"][0]<=f<=s["frames"][1])
+        cam=S.GetCurrentCamera();ct=cam.WorldTransform()
+        camera={"position":xyz(ct.T()),"q":quat(ct.R()),"focal_mm":round(float(cam.GetFocalLength(T(f))),4),"dof":bool(cam.GetDOFData().GetEnable())}
+        cast={}
+        for e in shot["acting"]:
+            name=e.get("actor")
+            if name not in objects:continue
+            a,fc,bones,ns=objects[name];xf=a.WorldTransform();h=bones["Head"].WorldTransform()
+            cast[name]={"id":int(a.GetID()),"root":xyz(xf.T()),"root_q":quat(xf.R()),"head":xyz(h.T()),"q":quat(h.R()),"visible_flag":bool(a.IsVisible(T(f)))}
+            for k in ("Hip","L_Hand","R_Hand","L_Foot","R_Foot"):
+                if k in bones:cast[name][k]=xyz(bones[k].WorldTransform().T())
+        rows.append({"f":f,"elapsed":round(work_started-started,4),"playing":playing,"camera":cam.GetName(),"camera_data":camera,"actors":cast})
+    def mini_play(target):
+        G.SetTime(T(target-1));G.Play(T(target-1),T(target))
+        deadline=time.perf_counter()+2.5;floor=time.perf_counter()+0.08
+        while (time.perf_counter()<floor or G.IsPlaying()) and time.perf_counter()<deadline:
+            C.QCoreApplication.processEvents();time.sleep(.002)
+        if G.IsPlaying():G.Stop()
+        f=round(G.GetTime().ToFloat()*fps/6000)
+        if f!=target:raise RuntimeError("Short play did not reach frame "+str(target)+" (got "+str(f)+")")
+        if not rows or target>rows[-1]["f"]:append_row(target,False)
     def sample():
+        if state["busy"]:return
+        state["busy"]=True
         try:
             if window.windowTitle()!=title or app.activeModalWidget():raise RuntimeError("Scene changed during actual playback")
             f=round(G.GetTime().ToFloat()*fps/6000)
             playing=bool(G.IsPlaying());state["playing_seen"] |= playing
-            if first<=f<=last and (not rows or f!=rows[-1]["f"]):
-                if rows and f<rows[-1]["f"]:raise RuntimeError("Playback moved backwards")
-                shot=next(s for s in shots if s["frames"][0]<=f<=s["frames"][1])
-                cam=S.GetCurrentCamera();ct=cam.WorldTransform()
-                camera={"position":xyz(ct.T()),"q":quat(ct.R()),"focal_mm":round(float(cam.GetFocalLength(T(f))),4),"dof":bool(cam.GetDOFData().GetEnable())}
-                cast={}
-                for e in shot["acting"]:
-                    name=e.get("actor")
-                    if name not in objects:continue
-                    a,fc,bones,ns=objects[name];xf=a.WorldTransform();h=bones["Head"].WorldTransform()
-                    cast[name]={"id":int(a.GetID()),"root":xyz(xf.T()),"root_q":quat(xf.R()),"head":xyz(h.T()),"q":quat(h.R()),"visible_flag":bool(a.IsVisible(T(f)))}
-                    for k in ("Hip","L_Hand","R_Hand","L_Foot","R_Foot"):
-                        if k in bones:cast[name][k]=xyz(bones[k].WorldTransform().T())
-                rows.append({"f":f,"elapsed":round(time.monotonic()-started,4),"playing":playing,"camera":cam.GetName(),"camera_data":camera,"actors":cast})
-            expired=time.monotonic()-started>limit
+            if first<=f<=last:
+                lastf=rows[-1]["f"] if rows else first-1
+                if f>lastf:append_row(f,playing);state["caught"]=True
+                elif f<lastf and state["caught"]:raise RuntimeError("Playback moved backwards")
+            if playing:state["seg_playing"]=True
+            expired=time.perf_counter()-started>limit
             if expired and f<last:
                 state["error"]="Playback exceeded its time budget at frame "+str(f)
-            if (state["playing_seen"] and not playing) or f>=last or expired:
+            if (state["seg_playing"] and not playing) or f>=state["end"] or expired:
                 timer.stop();loop.quit()
         except Exception as e:
             state["error"]=str(e);timer.stop();loop.quit()
+        finally:
+            state["busy"]=False
+    class NativeTimer(R.REventCallback):
+        def __init__(self):R.REventCallback.__init__(self)
+        def tick(self):
+            if active["on"] and timer.isActive():sample()
+        def OnTimerUpdated(self,fTime):self.tick()
+        def OnCurrentTimeChanged(self,fTime):self.tick()
+        def OnSceneUpdated(self,fTime):self.tick()
+    # ponytail: minimized playback avoids viewport stalls; restore the window after the real play.
+    was_minimized=bool(window.isMinimized())
     try:
         G.SetTime(T(first));G.ForceViewportUpdate()
-        # Start on an actual event-loop tick; render and sampling share the native UI thread.
-        def begin():
-            nonlocal started
-            try:
-                started=time.monotonic();sample();G.Play(T(first),T(last));timer.start();sample()
-            except Exception as e:state["error"]=str(e);timer.stop();loop.quit()
-        timer.timeout.connect(sample);C.QTimer.singleShot(300,begin)
-        loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+        if not was_minimized:
+            window.showMinimized()
+            C.QCoreApplication.processEvents()
+        # Real short Play windows capture the two startup-skipped frames; later windows overlap
+        # already-sampled frames, so their real play catches up before adding new frames.
+        mini_play(first+1);mini_play(first+2)
+        cb=NativeTimer();cid=R.REventHandler.RegisterCallback(cb)
+        def play_range(start,end):
+            nonlocal timer,loop
+            old_n=len(rows)
+            for _attempt in range(8):
+                del rows[old_n:]
+                state.update(caught=False,seg_playing=False,error=None,end=end)
+                loop=C.QEventLoop();timer=C.QTimer();timer.setTimerType(C.Qt.PreciseTimer);timer.setInterval(1)
+                timer.timeout.connect(sample)
+                G.SetTime(T(start));active["on"]=True;sample()
+                timer.start();G.Play(T(start),T(end));sample()
+                loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+                active["on"]=False;timer.stop()
+                if G.IsPlaying():G.Stop()
+                if state["error"]:return False
+                new=[r["f"] for r in rows[old_n:]]
+                if not new:continue
+                seq=([rows[old_n-1]["f"]] if old_n else [])+new
+                if seq[-1]>=end-1 and all(0<b-a<=allowed for a,b in zip(seq,seq[1:])):return True
+            state["error"]=f"Could not sample a gap-free play window {start}-{end}"
+            return False
+        C.QCoreApplication.processEvents();time.sleep(.2)
+        while rows[-1]["f"]<last:
+            start=first if rows[-1]["f"]==first+2 else max(first,rows[-1]["f"]-overlap)
+            if not play_range(start,min(last,start+win_span)):break
     finally:
-        timer.stop()
+        active["on"]=False
+        if timer is not None:timer.stop()
+        if cid is not None:
+            try:R.REventHandler.UnregisterCallback(cid)
+            except Exception:pass
         if G.IsPlaying():G.Stop()
+        if gc_was_on:gc.enable()
+        if not was_minimized and window.windowTitle()==title:
+            window.showNormal();window.raise_();window.activateWindow()
         if window.windowTitle()==title:G.SetTime(old);G.ForceViewportUpdate()
     return {"schema":"native_playback_v1","complete":bool(state["playing_seen"] and rows and rows[0]["f"]<=first+1 and rows[-1]["f"]>=last-1 and not state["error"]),
             "actual_play":state["playing_seen"],"error":state["error"],"first":first,"last":last,"samples":rows}
@@ -994,7 +1059,7 @@ def motion_scope_rows(rows, lo, end):
 
 
 
-def apply_import_fades(R,fps,component,imported,start,end,spec,shot,name):
+def apply_import_fades(R,fps,component,imported,start,end,spec,shot,name,*,isolated=False):
     """Author only handle data, never move/resize a neighbor or change Switch."""
     tick_ms=float(fps.TickPerFrame())
     rate=6000.0/tick_ms
@@ -1043,7 +1108,7 @@ def apply_import_fades(R,fps,component,imported,start,end,spec,shot,name):
         neighbour=options[0] if options else None
         handle=min(nominal,max(0,length//3))
         if handle<2:continue
-        if neighbour:
+        if neighbour and not isolated:
             (a,b),other=neighbour
             prev_end,next_start=(b,start) if side=="in" else (end,a)
             gap=next_start-prev_end
@@ -1081,6 +1146,21 @@ def apply_import_fades(R,fps,component,imported,start,end,spec,shot,name):
     return receipts
 
 
+def angelo_walk_check(samples):
+    """World Z, independent of actor height, heading and root travel."""
+    ratios={}
+    for frame,joints in samples.items():
+        hip,head=(joints.get(n) for n in ("Hip","Head"))
+        if not hip or not head or len(hip)!=3 or len(head)!=3:
+            raise RuntimeError("Missing CC Hip/Head at frame "+str(frame))
+        length=math.dist(hip,head)
+        if not math.isfinite(length) or length<1e-5:
+            raise RuntimeError("Invalid torso at frame "+str(frame))
+        ratios[str(frame)]=round((head[2]-hip[2])/length,4)
+    if not ratios:raise RuntimeError("No walk samples")
+    return {"vertical_fraction":ratios,"folded_frames":[int(f) for f,r in ratios.items() if r<.5]}
+
+
 def scoped_body_motion_native(root,spec,R,window,plan):
     """Use installed PreLoadMotion/BreakClip/LoadMotion, limited to one board shot."""
     import story_panel
@@ -1112,6 +1192,10 @@ def scoped_body_motion_native(root,spec,R,window,plan):
             raise ValueError("Pre-roll requires an otherwise empty isolated shot project")
         lo-=preroll
     name=plan["actor"]
+    angelo_walk=any(a.get("actor")==name and a.get("travel") and
+                    "angelo" in str(a.get("motion_source","")).casefold() and
+                    re.search(r"เดิน|\bwalk(?:ing)?\b",str(a.get("action","")),re.I)
+                    for a in shot["acting"])
     if not any(x["actor"]==name and (x.get("body_mode")=="motion" or
         (plan["mode"] in ("inspect","remove_exact_trial") and x.get("body_mode")=="pose")) for x in shot["acting"]):
         raise ValueError("Actor/required motion not in this shot")
@@ -1125,6 +1209,437 @@ def scoped_body_motion_native(root,spec,R,window,plan):
         return (a,b,str(c.GetRtsLayerControlName()))
     def rows():return sorted(row(sk.GetClip(i)) for i in range(sk.GetClipCount()))
     before=rows()
+    if plan["mode"]=="normal_library_walk":
+        import native_insert_walk
+        from PySide2 import QtCore as C, QtWidgets as W
+        if G.IsPlaying() or W.QApplication.instance().activeModalWidget():
+            raise RuntimeError("Scene currently busy")
+        expected=[tuple(x) for x in plan["expected_before"]]
+        original_left,previous,original_right=expected
+        names={"walking(11)_mixamo","female_walk_mixamo","standard_walk_mixamo","unarmed_walk_forward_mixamo"}
+        residual=[(353,425,"female_walk_mixamo(0)"),(497,569,"female_walk_mixamo(2)")]
+        if before!=residual:
+            raise RuntimeError("Unrecognized remaining short trials; no edits: "+str(before))
+        lib=Path(json.loads((root/"paths.local.json").read_text(encoding="utf-8-sig"))["MOTION"]).resolve()
+        allowed=("female_walk_mixamo.rlMotion","standard_walk_mixamo.rlMotion","unarmed_walk_forward_mixamo.rlMotion")
+        candidates={}
+        for item in plan["paths"]:
+            src=Path(item).resolve()
+            if lib not in src.parents or src.name not in allowed or not src.is_file():raise RuntimeError("Unexpected motion library entry")
+            candidates[src.name]=src
+        if set(candidates)!=set(allowed):raise RuntimeError("Require named arms-down candidates")
+        joints={str(b.GetName())[8:]:b for b in sk.GetSkinBones() if str(b.GetName()).startswith("CC_Base_")}
+        selection=list(S.GetSelectedObjects())
+        oldtime=G.GetTime();results=[];winner=None
+        camera,=[c for c in S.GetCameras() if c.GetName()==shot["id"]]
+        def seek(f,wait=33):
+            G.SetTime(T(f));actor.Update();G.ForceViewportUpdate()
+            loop=C.QEventLoop();C.QTimer.singleShot(wait,loop.quit);loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+            return {n:xyz(joints[n].WorldTransform().T()) for n in ("Hip","Head","L_Foot","R_Foot","L_Hand","R_Hand","L_Forearm","R_Forearm")}
+        def inside():
+            return [sk.GetClip(i) for i in range(sk.GetClipCount()) if lo<=row(sk.GetClip(i))[0]<end]
+        def cleanup():
+            for _ in range(9):
+                fresh=inside()
+                if not fresh:break
+                sk.DeleteClip(fresh[-1])
+            if len(rows())>1 or any(r[0]!=0 for r in rows()):
+                raise RuntimeError("Unexpected changes outside C02; do not save: "+str(rows()))
+        former_settings=G.GetMotionSettingOptions()
+        G.SetMotionSettingOptions(R.EMotionSettingOption_AlignActorMotion)
+        cleanup()
+        if rows():raise RuntimeError("Expected only the two trial clips before restoring neutral")
+        base=sk.AddClip(T(0))
+        if not base:raise RuntimeError("Could not restore expected leading body base")
+        base.SetLength(T(lo))
+        original_left=row(base)
+        def load(src,f):
+            seek(f)
+            status=R.RFileIO.LoadFile(str(src))
+            c=sk.GetClipByTime(T(f))
+            if status!=R.RStatus.Success or not c or row(c)[0]!=f:raise RuntimeError("Library motion failed to insert")
+            return c
+        def assess(lo0,hi0):
+            data=[seek(f) for f in range(lo0+3,hi0,5)]
+            gait=native_insert_walk.gait_metrics(data)
+            hands=sum(all(p[s+"_Hand"][2]<p[s+"_Forearm"][2]-4 and p[s+"_Hand"][2]<p["Hip"][2]+14 for s in "LR") for p in data)
+            return gait,hands,len(data)
+        try:
+            tail=[sk.GetClip(i) for i in range(sk.GetClipCount()) if row(sk.GetClip(i))==original_right]
+            if tail:sk.DeleteClip(tail[0])
+            cleanup();S.ClearSelectObjects();S.SelectObject(actor)
+            short_walk=None
+            for name in allowed:
+                try:
+                    c=load(candidates[name],lo)
+                    raw=row(c)[1]-lo
+                    if not 58<=raw<=110:raise RuntimeError("Expected normal single-cycle source")
+                    gait,hands,count=assess(lo,min(lo+raw-2,end))
+                    item={"file":name,"frames":raw,"gait":gait,"hands_down":[hands,count]}
+                    results.append(item)
+                    if hands<count-1 or not (gait["qualified"] or min(gait["ankle_lift_cm"].values())>2.5):continue
+                    if short_walk is None:short_walk=(name,raw,item)
+                    c.SetLength(T(end-lo))
+                    if row(c)[1]==end:
+                        g,h,n=assess(end-72,end-1)
+                        item.update(late_gait=g,late_hands=[h,n],loop_count=c.GetLoopCount())
+                        if g["qualified"] and h>=n-1 and rows()[0]==original_left and rows()[-1][1]==end:
+                            winner=item
+                            break
+                    cleanup()
+                    p=lo;clips=[];seams=[]
+                    while end-p>=raw:
+                        next_clip=load(candidates[name],p)
+                        if row(next_clip)[1]!=p+raw:raise RuntimeError("Cycle length changed")
+                        clips.append(next_clip);p+=raw
+                    if end>p:
+                        tail=clips[-1]
+                        tail.SetLength(T(end-row(tail)[0]))
+                    if rows()[0]!=original_left or rows()[-1][1]!=end:raise RuntimeError("Native repeat touched an adjacent shot")
+                    for seam in range(lo+raw,p,raw):
+                        s0=seek(seam-1);s1=seek(seam)
+                        seams.append(round(math.dist(s0["Hip"],s1["Hip"]),2))
+                    g,h,n=assess(end-72,end-1)
+                    item.update(repeat_gait=g,repeat_hands=[h,n],root_seam_jumps_cm=seams)
+                    if max(seams,default=0)<12 and g["qualified"] and h>=n-1:
+                        winner=item
+                        break
+                except RuntimeError as e:
+                    results.append({"file":name,"issue":str(e)})
+                finally:
+                    if winner is None:cleanup()
+            if winner is None and short_walk is not None:
+                name,raw,item=short_walk
+                start=end-raw
+                base.SetLength(T(start))
+                c=load(candidates[name],start)
+                if row(c)[:2]!=(start,end):raise RuntimeError("Short natural walk fell outside the exact card")
+                winner={**item,"short_variant":[start,end-1]}
+            if winner is None:
+                # Roll back only the rejected shot, holding its original relaxed lead-in
+                # rather than leaving any armed walk or experimental keys on the actor.
+                base.SetLength(T(spec["shots"][-1]["frames"][1]+1))
+                return {"status":"rejected_arm_motion_removed","shot":shot["id"],"trials":results,"spans":rows(),"qa_pass":False}
+            next_neutral=sk.AddClip(T(end))
+            if not next_neutral:raise RuntimeError("Could not restore the next neutral range")
+            next_neutral.SetLength(T(spec["shots"][-1]["frames"][1]+1-end))
+            if rows()[-1][:2]!=original_right[:2]:raise RuntimeError("Next range does not match the original boundary")
+            S.SetCurrentCamera(camera)
+            frames=[lo+24,lo+48,(lo+hi)//2,hi-25] if "short_variant" not in winner else [start+6,start+15,start+26,hi-12]
+            out=Path(os.environ["TEMP"])/"DamTapPet-C02-Ordinary-Library-Walk"
+            out.mkdir(exist_ok=True); images=[]
+            for f in frames:
+                seek(f,95)
+                if S.GetCurrentCamera().GetID()!=camera.GetID():break
+                x=out/(str(f)+".png")
+                if not x.exists():G.RenderImage(str(x))
+                if x.is_file() and x.stat().st_size>100:images.append(str(x))
+            seek(frames[1],95)
+            return {"status":"ordinary_library_walk_ready","shot":shot["id"],"trials":results,"winner":winner,"spans":rows(),"images":images,"qa_pass":False}
+        finally:
+            G.SetMotionSettingOptions(former_settings)
+            S.ClearSelectObjects()
+            for o in selection:S.SelectObject(o)
+            actor.Update();G.ForceViewportUpdate()
+    if plan["mode"]=="ordinary_walk_hands":
+        from PySide2 import QtCore as C, QtWidgets as W
+        if G.IsPlaying() or W.QApplication.instance().activeModalWidget():
+            raise RuntimeError("Wait for the active shot to be idle")
+        if [list(x) for x in before]!=plan["expected_before"] or (lo,end,"walking(11)_mixamo") not in before:
+            raise RuntimeError("The exact rejected arm pose is not in this shot")
+        clip,=[sk.GetClip(i) for i in range(sk.GetClipCount()) if row(sk.GetClip(i))==(lo,end,"walking(11)_mixamo")]
+        if abs(clip.GetSpeed()-1)>1e-5:raise RuntimeError("Preserve exact leg motion")
+        pattern=re.compile(r"CC_Base_[LR]_(?:Clavicle|Upperarm|Forearm|Hand|(?:Thumb|Index|Mid|Ring|Pinky)[123])$")
+        arms={str(b.GetName()):b for b in sk.GetSkinBones() if pattern.fullmatch(str(b.GetName()))}
+        anatomical={str(b.GetName())[8:]:b for b in sk.GetSkinBones() if str(b.GetName()).startswith("CC_Base_")}
+        if len(arms)!=38:raise RuntimeError("Wrong upper limb skeleton")
+        camera,=[c for c in S.GetCameras() if c.GetName()==shot["id"]]
+        oldtime=G.GetTime();oldcamera=S.GetCurrentCamera()
+        def seek(f,wait=34):
+            G.SetTime(T(f));actor.Update();G.ForceViewportUpdate()
+            loop=C.QEventLoop();C.QTimer.singleShot(wait,loop.quit);loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+        def world(k):return xyz(anatomical[k].WorldTransform().T())
+        def diff(a,b):return [x-y for x,y in zip(a,b)]
+        def dot(a,b):return sum(x*y for x,y in zip(a,b))
+        def norm(a):return [x/max(.0001,math.sqrt(dot(a,a))) for x in a]
+        def cross(a,b):return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+        def rotate(v,q):
+            u=[float(q.X()),float(q.Y()),float(q.Z())];w=float(q.W())
+            r=cross(u,v);s=cross(u,r)
+            return [x+2*w*y+2*z for x,y,z in zip(v,r,s)]
+        def angles(want,native):
+            return [float(x) for x in want.Multiply(native.Inverse()).ToRotationMatrix().ToEulerAngle(R.EEulerOrder_XYZ,0.,0.,0.)[:3]]
+        def pose():
+            hip=world("Hip");side=norm(diff(world("L_Upperarm"),world("R_Upperarm")));ahead=norm(cross(side,[0.,0.,1.]))
+            arms_now={s:{"hand_z_from_hip":round(world(s+"_Hand")[2]-hip[2],2),
+                         "hand_z_from_elbow":round(world(s+"_Hand")[2]-world(s+"_Forearm")[2],2),
+                         "hand_side_cm":round(dot(diff(world(s+"_Hand"),hip),side),2),
+                         "hand_forward_cm":round(dot(diff(world(s+"_Hand"),hip),ahead),2)}
+                      for s in "LR"}
+            return arms_now,[world(k) for k in ("Hip","L_Foot","R_Foot")]
+        keys=sorted(set(range(lo,hi+1,6))|{hi})
+        probe=[lo+11,lo+26,lo+44,lo+65,lo+90,(hi+lo)//2,hi-16]
+        controls={}
+        try:
+            seek(lo-1)
+            relaxed={k:n.LocalTransform().R() for k,n in arms.items()}
+            neutral_values,_=pose()
+            if not all(p["hand_z_from_elbow"]<-5 and abs(p["hand_side_cm"])>7 for p in neutral_values.values()):
+                raise RuntimeError("Adjacent original frame is not a usable relaxed hands-down reference")
+            for k,n in arms.items():
+                db=clip.GetControl("Layer",n).GetDataBlock()
+                ctrls=[db.GetControl("Rotation/Rotation"+ax) for ax in "XYZ"]
+                if any(c is None for c in ctrls):raise RuntimeError("Missing native arm-only motion control")
+                controls[k]=ctrls
+            refs={};oldlegs={};beforearms={}
+            for f in probe:
+                seek(f)
+                beforearms[f],oldlegs[f]=pose()
+            for f in keys:
+                seek(f)
+                side=norm(diff(world("L_Upperarm"),world("R_Upperarm")))
+                ahead=norm(cross(side,[0.,0.,1.]))
+                phase=max(-1.,min(1.,dot(diff(world("L_Foot"),world("R_Foot")),ahead)/24.))
+                changes={}
+                for k,n in arms.items():
+                    want=relaxed[k]
+                    if k.endswith("_Upperarm"):
+                        axis=rotate(side,n.GetParent().WorldTransform().R().Inverse())
+                        swing=R.RQuaternion();swing.FromAxisAngle(R.RVector3(*axis),math.radians((1 if "_L_" in k else -1)*phase*7.5))
+                        want=swing.Multiply(want)
+                    changes[k]=angles(want,n.LocalTransform().R())
+                refs[f]=changes
+            for f in keys:
+                t=clip.SceneTimeToClipTime(T(f))
+                for k,v in refs[f].items():
+                    for c,x in zip(controls[k],v):c.SetValue(t,x)
+            rows=[];good=0;max_leg_change=0.
+            for f in probe:
+                seek(f)
+                aa,leg=pose()
+                for p in aa.values():
+                    good+=int(p["hand_z_from_elbow"]<-6 and p["hand_z_from_hip"]<13)
+                max_leg_change=max(max_leg_change,*[math.dist(x,y) for x,y in zip(leg,oldlegs[f])])
+                rows.append({"frame":f,"arms":aa})
+            ok=good==2*len(probe) and max_leg_change<.2
+            if not ok:
+                return {"status":"arm_review_incomplete","shot":shot["id"],"before":beforearms,"after":rows,"legs_delta_cm":max_leg_change,"qa_pass":False}
+            S.SetCurrentCamera(camera)
+            folder=Path(os.environ["TEMP"])/"DamTapPet-C02-HandsDown-Review"
+            folder.mkdir(exist_ok=True)
+            images=[]
+            for f in (lo+26,lo+65,(hi+lo)//2):
+                seek(f,110)
+                if S.GetCurrentCamera().GetID()!=camera.GetID():break
+                p=folder/(str(f)+".png")
+                if not p.exists():G.RenderImage(str(p))
+                if p.is_file() and p.stat().st_size>100:images.append(str(p))
+            seek(lo+26,100)
+            return {"status":"ordinary_walk_arms_verified","shot":shot["id"],"arms":rows,"legs_delta_cm":max_leg_change,"images":images,"qa_pass":False}
+        finally:
+            actor.Update();G.ForceViewportUpdate()
+    if plan["mode"]=="play_unit_walk":
+        from PySide2 import QtCore as C, QtWidgets as W
+        if G.IsPlaying() or W.QApplication.instance().activeModalWidget():
+            raise RuntimeError("Need the live shot idle for review")
+        if [list(x) for x in before]!=plan["expected_before"] or (lo,end,"walking(11)_mixamo") not in before:
+            raise RuntimeError("Verified walk track changed before playback")
+        camera,=[c for c in S.GetCameras() if c.GetName()==shot["id"]]
+        G.SetTime(T(lo));S.SetCurrentCamera(camera);G.ForceViewportUpdate()
+        if S.GetCurrentCamera().GetID()!=camera.GetID():raise RuntimeError("Exact review camera could not be selected")
+        loop=C.QEventLoop();timer=C.QTimer();timer.setInterval(24)
+        state={"samples":[],"broke":False}; started=time.perf_counter()
+        joints={str(b.GetName())[8:]:b for b in sk.GetSkinBones() if str(b.GetName()).startswith("CC_Base_")}
+        def sample():
+            f=fps.RoundFrameIndex(G.GetTime())
+            if S.GetCurrentCamera().GetID()!=camera.GetID() or W.QApplication.instance().activeModalWidget():
+                state["broke"]=True;loop.quit();return
+            if G.IsPlaying() and lo<=f<end and (not state["samples"] or f>state["samples"][-1][0]):
+                h,l,r=[xyz(joints[k].WorldTransform().T()) for k in ("Hip","L_Foot","R_Foot")]
+                state["samples"].append([f,h,l,r])
+            if f>=hi or (time.perf_counter()-started>1.0 and not G.IsPlaying()) or time.perf_counter()-started>15:
+                loop.quit()
+        timer.timeout.connect(sample)
+        timer.start()
+        try:
+            G.Play(T(lo),T(hi));loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+        finally:
+            timer.stop()
+            if G.IsPlaying():G.Stop()
+        rows=state["samples"]
+        measured=None
+        if len(rows)>=6:
+            import native_insert_walk
+            steady=[{"Hip":h,"L_Foot":l,"R_Foot":r} for f,h,l,r in rows if lo+10<=f<=lo+126]
+            if len(steady)>=6:measured=native_insert_walk.gait_metrics(steady)
+        played=not state["broke"] and len(rows)>30 and rows[0][0]<=lo+12 and rows[-1][0]>=hi-12
+        return {"status":"normal_walk_played" if played else "review_incomplete","project":str(target),"shot":shot["id"],"camera":camera.GetName(),"frame_samples":len(rows),"started":rows[0][0] if rows else None,"end_observed":rows[-1][0] if rows else None,"gait":measured,"qa_pass":False}
+    if plan["mode"]=="qualify_neutral_native_walk":
+        import native_insert_walk
+        from PySide2 import QtCore as C, QtWidgets as W
+        if G.IsPlaying() or W.QApplication.instance().activeModalWidget():
+            raise RuntimeError("Need the live scene idle for this exact correction")
+        if [list(x) for x in before]!=plan["expected_before"] or len(before)!=2 or before[0][:2]!=(0,327) or before[1]!=(327,end,"walking_mixamo.rlMotion"):
+            raise RuntimeError("No edit: rejected trial track no longer matches")
+        rid=plan["receipt"]
+        if not re.fullmatch(r"central_live_[a-f0-9]{32}\.json",rid):raise ValueError("Invalid candidate receipt")
+        proof=json.loads((Path(os.environ["LOCALAPPDATA"])/"Tidmunz Studio/snapgen_data/ic8_jobs"/rid).read_text(encoding="utf-8-sig"))["snapshot"]
+        if (proof["status"],proof["project"],proof["actor"],proof["shot"])!=("motion_preflight",str(target),name,shot["id"]):
+            raise RuntimeError("Unrelated candidate receipt")
+        expected_source={"walking(11)_mixamo.rlMotion":420,"walking_mixamo.rlMotion":242}
+        paths={}
+        for info in proof["candidates"]:
+            q=Path(info["path"]).resolve()
+            if q.name in expected_source and info["raw_frames"]==expected_source[q.name] and q.is_file() and q.stat().st_size==info["bytes"]:
+                if hashlib.sha256(q.read_bytes()).hexdigest()==plan["sha256"][q.name]:
+                    paths[q.name]=q
+        if set(paths)!=set(expected_source):raise RuntimeError("Exact candidate library asset not found")
+        joints={str(b.GetName())[8:]:b for b in sk.GetSkinBones() if str(b.GetName()).startswith("CC_Base_")}
+        names=("Hip","Head","L_Foot","R_Foot","L_Hand","R_Hand")
+        if any(k not in joints for k in names):raise RuntimeError("Exact original acting rig is incomplete")
+        oldtime=G.GetTime();selection=list(S.GetSelectedObjects());results=[];winner=None
+        base,=[sk.GetClip(i) for i in range(sk.GetClipCount()) if row(sk.GetClip(i))==before[0]]
+        reject,=[sk.GetClip(i) for i in range(sk.GetClipCount()) if row(sk.GetClip(i))==before[1]]
+        def seek(f):
+            G.SetTime(T(f));actor.Update();G.ForceViewportUpdate()
+            loop=C.QEventLoop();C.QTimer.singleShot(42,loop.quit);loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+            return {k:xyz(joints[k].WorldTransform().T()) for k in names}
+        def single_other():
+            found=[sk.GetClip(i) for i in range(sk.GetClipCount()) if row(sk.GetClip(i))[0]>0]
+            return found[0] if len(found)==1 else None
+        original=seek(lo-1)
+        try:
+            sk.DeleteClip(reject)
+            if rows()!=[before[0]]:raise RuntimeError("Unexpected clip topology after removing rejected test")
+            S.ClearSelectObjects();S.SelectObject(actor)
+            for route,label in (("file","walking(11)_mixamo.rlMotion"),("file","walking_mixamo.rlMotion"),("motion","walking(11)_mixamo.rlMotion")):
+                q=paths[label];raw=expected_source[label];start=max(lo,end-raw)
+                base.SetLength(T(start));seek(start)
+                status=R.RFileIO.LoadFile(str(q)) if route=="file" else R.RFileIO.LoadMotion(str(q),T(start),actor)
+                clip=single_other()
+                if clip is None: 
+                    if len(rows())!=1:raise RuntimeError("Unexpected clip changes; do not save")
+                    results.append({"file":label,"route":route,"issue":"no clip created"});continue
+                if row(clip)[0]!=start:raise RuntimeError("Unexpected native insertion frame")
+                try:
+                    if status is not None and status!=R.RStatus.Success:
+                        results.append({"file":label,"route":route,"issue":"native import refused"});continue
+                    clip.SetSpeed(1.)
+                    clip.SetLength(T(end-start))
+                    if row(clip)[:2]!=(start,end):raise RuntimeError("Motion cannot be precisely trimmed")
+                    ss=[seek(f) for f in range(start+8,min(end-12,start+125),5)]
+                    gait=native_insert_walk.gait_metrics(ss)
+                    upright=min((p["Head"][2]-p["Hip"][2])/max(.001,math.dist(p["Head"],p["Hip"])) for p in ss)
+                    item={"file":label,"route":route,"span":[start,end-1],"gait":gait,"vertical_fraction":round(upright,3),"speed":clip.GetSpeed()}
+                    results.append(item)
+                    if gait["qualified"] and upright>.82 and 22<gait["hip_travel_cm"]<280:
+                        winner=item
+                        break
+                finally:
+                    if winner is None:sk.DeleteClip(clip)
+            if winner is None:
+                if sk.GetClipCount()!=1:raise RuntimeError("Base restored only after rejected imports have been removed")
+                base.SetLength(T(spec["shots"][-1]["frames"][1]+1))
+                outcome="removed_skating_trials"
+                compare=seek(end)
+            else:
+                n=sk.AddClip(T(end))
+                if not n:raise RuntimeError("Could not restore the following neutral pose range")
+                n.SetLength(T(spec["shots"][-1]["frames"][1]+1-end))
+                compare=seek(end+1)
+                outcome="native_walk_qualified"
+            pose_deltas={k:round(math.dist(original[k],compare[k]),3) for k in names}
+            return {"status":outcome,"project":str(target),"shot":shot["id"],"actor":name,"before":before,"after":rows(),"candidates":results,"winner":winner,"neutral_readback_delta_cm":pose_deltas,"qa_pass":False}
+        finally:
+            G.SetTime(oldtime);S.ClearSelectObjects()
+            for o in selection:S.SelectObject(o)
+            actor.Update();G.ForceViewportUpdate()
+    if plan["mode"]=="inspect_unit_walk":
+        import native_insert_walk
+        from PySide2 import QtCore as C, QtWidgets as W
+        if G.IsPlaying() or W.QApplication.instance().activeModalWidget():
+            raise RuntimeError("Need the live scene idle to check motion")
+        sk=actor.GetSkeletonComponent()
+        clips=[sk.GetClip(i) for i in range(sk.GetClipCount())]
+        spans=[{"native":row(c),"effective_end":fps.RoundFrameIndex(c.ClipTimeToSceneTime(c.GetClipLength())),
+                "speed":c.GetSpeed(),"transition":[fps.RoundFrameIndex(v) for v in c.GetTransitionData()]} for c in clips]
+        old_time=G.GetTime()
+        joints={str(b.GetName())[8:]:b for b in sk.GetSkinBones() if str(b.GetName()).startswith("CC_Base_")}
+        wanted=("Hip","L_Foot","R_Foot","Head","L_Hand","R_Hand")
+        if any(k not in joints for k in wanted):raise RuntimeError("Missing original actor anatomy")
+        start=plan["start"]
+        if not lo<=start<=lo+70:raise ValueError("Checked takeoff must be on this card")
+        frames=sorted(set([lo-1,lo,start-1,start,end-1,end,end+1]+list(range(start+8,min(start+123,end-12),6))))
+        samples={}
+        try:
+            for f in frames:
+                G.SetTime(T(f));actor.Update();G.ForceViewportUpdate()
+                loop=C.QEventLoop();C.QTimer.singleShot(45,loop.quit);loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+                samples[f]={k:xyz(joints[k].WorldTransform().T()) for k in wanted}
+        finally:
+            G.SetTime(old_time);actor.Update();G.ForceViewportUpdate()
+        gait=native_insert_walk.gait_metrics([samples[f] for f in frames if start+6<=f<end-10])
+        return {"status":"unit_walk_inspected","actor":name,"shot":shot["id"],"spans":spans,"gait":gait,"samples":samples,"verified":False}
+    if plan["mode"]=="replace_with_unit_walk":
+        import native_insert_walk
+        from PySide2 import QtCore as C, QtWidgets as W
+        if G.IsPlaying() or W.QApplication.instance().activeModalWidget():
+            raise RuntimeError("Wait for the live project to be idle; no edits")
+        if [list(x) for x in before]!=plan["expected_before"] or len(before)!=3:
+            raise RuntimeError("Exact rejected motion and existing neighboring poses required")
+        left,old,right=before
+        if left[1]!=lo or right[0]!=end or old[:2]!=(lo,end) or old[2]!=plan["expected_rejected"]:
+            raise RuntimeError("Refusing to replace an unrecognized motion")
+        src=Path(plan["path"]).resolve()
+        cfg=json.loads((root/"paths.local.json").read_text(encoding="utf-8-sig"))
+        if Path(cfg["MOTION"]).resolve() not in src.parents or not src.is_file() or src.suffix.lower()!=".rlmotion" or hashlib.sha256(src.read_bytes()).hexdigest()!=plan["sha256"]:
+            raise ValueError("Exact preflighted native Mixamo asset required")
+        rid=plan["preflight_receipt"]
+        if not re.fullmatch(r"central_live_[a-f0-9]{32}\.json",rid):raise ValueError("Invalid preflight receipt")
+        proof=json.loads((Path(os.environ["LOCALAPPDATA"])/"Tidmunz Studio/snapgen_data/ic8_jobs"/rid).read_text(encoding="utf-8-sig"))["snapshot"]
+        if (proof["status"],proof["project"],proof["actor"],proof["shot"],proof["before"])!=("motion_preflight",str(target),name,shot["id"],plan["expected_before"]):
+            raise RuntimeError("Live motion differs from preflight")
+        info,=[x for x in proof["candidates"] if Path(x["path"]).resolve()==src and x["bytes"]==src.stat().st_size]
+        raw=info["raw_frames"]
+        if not 210<=raw<end-lo or raw!=int(raw):raise ValueError("Expected nearly full-shot native motion at 1x")
+        start=end-int(raw)
+        base,=[sk.GetClip(i) for i in range(sk.GetClipCount()) if row(sk.GetClip(i))==left]
+        rejected,=[sk.GetClip(i) for i in range(sk.GetClipCount()) if row(sk.GetClip(i))==old]
+        if abs(float(base.GetSpeed())-1.)>.00001:raise RuntimeError("Leading original pose is not at unit speed")
+        old_time=G.GetTime()
+        joints={str(b.GetName())[8:]:b for b in sk.GetSkinBones() if str(b.GetName()).startswith("CC_Base_")}
+        wanted=("Hip","L_Foot","R_Foot","Head","L_Hand","R_Hand")
+        if any(k not in joints for k in wanted):raise RuntimeError("Missing original actor anatomy")
+        def sample(f):
+            G.SetTime(T(f));actor.Update();G.ForceViewportUpdate()
+            loop=C.QEventLoop();C.QTimer.singleShot(62,loop.quit);loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+            return {k:xyz(joints[k].WorldTransform().T()) for k in wanted}
+        protected=[lo-3,lo-1,end,end+3]
+        try:
+            old_samples={f:sample(f) for f in protected}
+            sk.DeleteClip(rejected)
+            if rows()!=[left,right]:raise RuntimeError("Rejected clip removal changed its neighbors")
+            base.SetLength(T(start-left[0]))
+            base_after=(left[0],start,left[2])
+            if rows()!=[base_after,right]:raise RuntimeError("Stationary lead-in did not extend")
+            G.SetTime(T(start))
+            status=R.RFileIO.LoadMotion(str(src),T(start),actor)
+            inserted=sk.GetClipByTime(T(start))
+            if status is not None and status!=R.RStatus.Success or not inserted or row(inserted)[:2]!=(start,end):
+                raise RuntimeError("Normal-speed raw clip did not land in the exact shot; do not save")
+            inserted.SetSpeed(1.0);actor.Update()
+            after=rows()
+            if [v[:2] for v in after]!=[(left[0],start),(start,end),right[:2]] or after[-1]!=right:
+                raise RuntimeError("New walk did not preserve the following shot; do not save")
+            effective=fps.RoundFrameIndex(inserted.ClipTimeToSceneTime(inserted.GetClipLength()))
+            if effective!=end:raise RuntimeError("Native walk overflow; do not save")
+            frames=list(range(start+8,min(start+123,end-12),6))
+            gait=native_insert_walk.gait_metrics([sample(f) for f in frames])
+            new_samples={f:sample(f) for f in protected}
+            guard={f:round(max(math.dist(old_samples[f][k],new_samples[f][k]) for k in wanted),3) for f in protected}
+            return {"status":"normal_speed_walk_installed","project":str(target),"actor":name,"shot":shot["id"],"file":str(src),"span":[start,end-1],"speed":float(inserted.GetSpeed()),"after":after,"gait":gait,"neighbor_delta_cm":guard,"qa_pass":False}
+        finally:
+            G.SetTime(old_time);actor.Update();G.ForceViewportUpdate()
     if action_frames is not None and plan["mode"]=="remove_exact_trial":
         want=plan.get("expected_trial")
         if (type(want) is not str or Path(want).name!=want or
@@ -1139,6 +1654,25 @@ def scoped_body_motion_native(root,spec,R,window,plan):
     empty_gap=bool(plan.get("allow_empty_gap")) and not any(r[0]<end and r[1]>lo for r in before)
     split=sorted(before) if empty_gap else motion_scope_rows(before,lo,end)
     outside=lambda r:[x for x in r if x[1]<=lo or x[0]>=end]
+    if plan["mode"]=="inspect_pose":
+        from PySide2 import QtCore as C
+        if [list(x) for x in before]!=plan["expected_before"]:
+            raise RuntimeError("Motion track changed since preflight")
+        check_frames=plan["frames"]
+        if not isinstance(check_frames,list) or not 1<=len(check_frames)<=12 or any(type(f) is not int or not lo-1<=f<=end for f in check_frames):
+            raise ValueError("Check only bounded shot joints and its adjacent edge frames")
+        names=("Hip","Pelvis","Waist","Spine01","Spine02","NeckTwist01","NeckTwist02","Head","L_Thigh","L_Calf","L_Foot","R_Thigh","R_Calf","R_Foot")
+        joints={str(b.GetName())[8:]:b for b in sk.GetSkinBones() if str(b.GetName()).startswith("CC_Base_")}
+        old_time=G.GetTime(); samples=[]
+        try:
+            for f in check_frames:
+                G.SetTime(T(f));actor.Update();G.ForceViewportUpdate()
+                loop=C.QEventLoop();C.QTimer.singleShot(120,loop.quit);loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+                samples.append({"frame":f,"joints":{n:xyz(joints[n].WorldTransform().T()) for n in names if n in joints}})
+        finally:
+            G.SetTime(old_time);actor.Update();G.ForceViewportUpdate()
+        audit=angelo_walk_check({s["frame"]:s["joints"] for s in samples if lo<=s["frame"]<end}) if angelo_walk and any(lo<=f<end for f in check_frames) else None
+        return {"status":"scoped_import_pose_inspected","project":str(target),"actor":name,"shot":shot["id"],"samples":samples,"walk_check":audit,"scene_changed":False,"qa_pass":False}
     if plan["mode"]=="align":
         if [list(x) for x in before]!=plan["expected_before"]:
             raise RuntimeError("Existing motion track changed")
@@ -1218,8 +1752,7 @@ def scoped_body_motion_native(root,spec,R,window,plan):
         raise RuntimeError("Motion no longer matches safe preflight")
     old_time=G.GetTime()
     protected=sorted({max(0,lo-1),min(spec["shots"][-1]["frames"][1],end)} | {sum(x["frames"])//2 for x in spec["shots"] if x["id"]!=shot["id"] and any(a["actor"]==name for a in x["acting"])})
-    if spec.get("_workspace_segment") and len(spec["shots"])==1 and lo==0:
-        protected=[f for f in protected if not lo<=f<end]
+    protected=[f for f in protected if not lo<=f<end]
     if empty_gap:
         protected=sorted({f for f in protected if f<lo or any(a<=f<b for a,b,_ in before)})
     if preroll:
@@ -1229,9 +1762,9 @@ def scoped_body_motion_native(root,spec,R,window,plan):
         protected=[f for f in protected if f>=cut_in]
 
     from PySide2 import QtCore as C
-    def sample():
+    def sample(frames=protected):
         out={}
-        for f in protected:
+        for f in frames:
             G.SetTime(T(f));actor.Update();G.ForceViewportUpdate()
             loop=C.QEventLoop();C.QTimer.singleShot(85,loop.quit);loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
             items=[]
@@ -1264,7 +1797,10 @@ def scoped_body_motion_native(root,spec,R,window,plan):
         if [(a,b) for a,b,n in rows()]!=[(a,b) for a,b,n in split] or split_delta>.1:
             raise RuntimeError("Scoped split changed protected body poses by "+str(split_delta)+" cm; inspect before retry")
         protected_rows=outside(rows())
-        G.SetTime(T(lo));status=story_panel.import_body_motion(R,S,str(p),T(lo),actor,file_route)
+        native_route=plan.get("native_route","planned")
+        if native_route not in ("planned","load_motion"):
+            raise ValueError("Use the planned route or explicit native LoadMotion")
+        G.SetTime(T(lo));status=story_panel.import_body_motion(R,S,str(p),T(lo),actor,file_route and native_route=="planned")
         if status is not None and status!=R.RStatus.Success:raise RuntimeError("LoadMotion failed")
         clip=sk.GetClipByTime(T(lo))
         if not clip or row(clip)[0]!=lo or abs(row(clip)[1]-lo-m["raw_frames"])>1.1:
@@ -1277,18 +1813,23 @@ def scoped_body_motion_native(root,spec,R,window,plan):
                 sk.DeleteClip(q)
         clip.SetSpeed(1.0);clip.SetLength(R.RTime.FromValue(round(min(m["raw_frames"],end-lo)*ticks)))
         clip.SetSpeed(m["speed"])
-        fades=apply_import_fades(R,fps,sk,clip,lo,end,spec,shot,name)
+        fades=apply_import_fades(R,fps,sk,clip,lo,end,spec,shot,name,isolated=True)
         actor.Update()
         after=rows()
         if outside(after)!=protected_rows or [(a,b) for a,b,n in after if a<end and b>lo]!=[(lo,end)]:
             raise RuntimeError("Final motion scope differs; inspect before save")
         new_pose=sample()
-        intentionally_blended={f for x in fades for f in protected
-                               if x["mode"]=="paired_x" and x["window"][0]<=f<=x["window"][1]}
-        keep={f:new_pose[f] for f in new_pose if int(f) not in intentionally_blended}
-        max_delta=delta({f:old_pose[f] for f in keep},keep)
-        if max_delta>.1:raise RuntimeError("Protected poses changed; inspect before save")
-        return {"status":"scoped_motion_applied","project":str(target),"actor":name,"shot":shot["id"],"scope":[lo,hi],"asset":m,"before":before,"after":after,"transition_handles":fades,"intentionally_blended_frames":sorted(intentionally_blended),"protected_frames":protected,"protected_bone_delta_cm":max_delta,"qa_pass":False}
+        max_delta=delta(old_pose,new_pose)
+        changed=[f for f in old_pose if delta({f:old_pose[f]},new_pose)>.1]
+        audit=None
+        if angelo_walk:
+            frames=sorted({lo+round((hi-lo)*i/8) for i in range(1,8)})
+            audit=angelo_walk_check({f:{n[8:]:v for n,v in joints}
+                                     for f,joints in sample(frames).items()})
+        if changed or (audit and audit["folded_frames"]):
+            raise RuntimeError("Motion already written; do not retry or save. Protected frames changed: "
+                               +str(changed)+"; walk check: "+str(audit))
+        return {"status":"scoped_motion_applied","project":str(target),"actor":name,"shot":shot["id"],"scope":[lo,hi],"asset":m,"before":before,"after":after,"transition_handles":fades,"intentionally_blended_frames":[],"walk_check":audit,"protected_frames":protected,"protected_bone_delta_cm":max_delta,"qa_pass":False}
     finally:G.SetTime(old_time);actor.Update();G.ForceViewportUpdate()
 
 
@@ -1451,7 +1992,881 @@ def reload_story_tools_native(root,spec,R,window):
             "key_spacing_guard_seconds":desired_guard,"motion_import_fades_revision":1,"body_file_import_revision":1,"qa_pass":False}
 
 
+def _reframe_travel_camera(root,spec,R,window,req):
+    """Measure movement and clear foreground on one existing storyboard camera."""
+    import story_command_bridge as bridge
+    from PySide2 import QtCore as C, QtWidgets as W
+    target=_exact_part(root,spec,R,window)
+    G,S=R.RGlobal,R.RScene; fps=G.GetFps();T=fps.IndexedFrameTime
+    if G.IsPlaying() or W.QApplication.instance().activeModalWidget():
+        raise RuntimeError("Camera adjustment requires the exact scene idle")
+    sh,=[a for a in spec["shots"] if a["id"]==req["shot"]]
+    lo,hi=sh["frames"]
+    cam,=[c for c in S.GetCameras() if c.GetName()==sh["id"]]
+    actor,=[a for a in S.GetAvatars() if a.GetName()==req["actor"]]
+    if not any(a["actor"]==req["actor"] and a.get("travel") for a in sh["acting"]):
+        raise RuntimeError("Exact walking actor must already be on the card")
+    op=cam.GetControl("Transform")
+    cuts=[(str(c.GetID()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]
+    old=G.GetTime();oldcam=S.GetCurrentCamera()
+    def seek(f,ms=42):
+        G.SetTime(T(f));G.ForceViewportUpdate()
+        loop=C.QEventLoop();C.QTimer.singleShot(ms,loop.quit);loop.exec_(C.QEventLoop.ExcludeUserInputEvents)
+        if fps.RoundFrameIndex(G.GetTime())!=f:raise RuntimeError("Live scene changed during camera check")
+    actors=list(S.GetAvatars())
+    rig={a.GetName():{b.GetName()[8:]:b for b in a.GetSkeletonComponent().GetSkinBones() if b.GetName().startswith("CC_Base_")} for a in actors}
+    def measure(a,k):
+        return xyz(rig[a.GetName()][k].WorldTransform().T())
+    fs=sorted({lo,lo+22,lo+72,(lo+hi)//2,hi-50,hi-14,hi})
+    samples=[]
+    try:
+        for f in fs:
+            seek(f);actor.Update()
+            h=measure(actor,"Head");hip=measure(actor,"Hip");feet=[measure(actor,s+"_Foot") for s in "LR"]
+            peers=[]
+            for other in actors:
+                if other.GetID()==actor.GetID() or not other.IsVisible(T(f)):continue
+                other.Update()
+                if "Head" in rig[other.GetName()] and "Hip" in rig[other.GetName()]:
+                    peers.append([other.GetName(),measure(other,"Head"),measure(other,"Hip")])
+            samples.append(dict(f=f,head=h,hip=hip,feet=feet,peers=peers))
+        first,last=samples[0]["hip"],samples[-1]["hip"]
+        distance=math.hypot(last[0]-first[0],last[1]-first[1])
+        if not 90<distance<750:
+            raise RuntimeError("Walking distance changed; no camera moved: "+str(distance))
+        direction=[(last[i]-first[i])/distance for i in range(2)]
+        side=[-direction[1],direction[0]]
+        oldtr=R.RTransform();op.GetValue(T(lo),oldtr)
+        if sum((xyz(oldtr.T())[i]-first[i])*side[i] for i in range(2))<0:side=[-v for v in side]
+        side=[-v for v in side]
+        def lerp(a,b,t):return [x+(y-x)*t for x,y in zip(a,b)]
+        def calc(u,lateral,lead,base,focal0):
+            progress=(distance-18)*u+8
+            anchor=[first[i]+direction[i]*progress for i in range(2)]
+            pos=[anchor[i]+side[i]*lateral+direction[i]*(lead-8*u) for i in range(2)]+[base]
+            look=anchor+[58.0]
+            return pos,bridge.look_rotation(pos,look),focal0+3*u,look
+        def projected(world,data):
+            pos,q,lens,_=data
+            xx,yy,zz=_view(world,{"position":pos,"q":q})
+            z=-zz
+            if z<=15:return None
+            return [xx*lens/(18*z), yy*lens/(10.125*z), z]
+        trials=[]
+        for lateral in (150,190,225):
+            for lead in (100,145):
+                for focal in (35,39,43):
+                    for elevation in (88,101):
+                        params=(lateral,lead,elevation,focal);cost=0.;bad=False
+                        for r in samples:
+                            u=(r["f"]-lo)/(hi-lo); pose=calc(u,*params)
+                            h=projected(r["head"],pose);hip=projected(r["hip"],pose)
+                            if h is None or hip is None:bad=True;break
+                            if abs(h[0])>.82 or h[1]>.88 or hip[1]<-.84:bad=True;break
+                            cost+=1.6*abs(h[0])+.65*abs(h[1]-.52)+.8*abs(hip[1]-.0)
+                            for on,oh,og in r["peers"]:
+                                px=projected(oh,pose);gx=projected(og,pose)
+                                if px is None or gx is None or px[2]>=hip[2]-16:continue
+                                rad=24*pose[2]/(18*px[2])
+                                dy=min(px[1],px[1]+.35)
+                                if abs(px[0]-h[0])<rad+.28 and dy>-.82 and gx[1]<.88:
+                                    cost+=27*max(.2,rad)+max(0.,.75-abs(px[0]-h[0]))*18
+                                if abs(px[0])<1.1+rad:cost+=3.5*rad
+                        if not bad:
+                            # Keep a three-quarter view with room for the action, not a head-on close-up.
+                            cost+=abs(math.atan2(lateral,lead)-math.radians(57))*.75
+                            trials.append((cost,params))
+        if not trials:raise RuntimeError("Could not verify a clear camera framing")
+        score,params=min(trials)
+        keys=[]
+        for f in (lo,hi):
+            pos,q,focal,aim=calc((f-lo)/(hi-lo),*params)
+            keys.append(dict(frame=f,position_cm=pos,rotation_xyzw=q,focal_mm=focal,linear=True))
+        after=bridge.set_camera_keys(R,cam,keys,fps)
+        # Keep the walker and village readable; do not keep the old foreground focus.
+        d=R.RCameraDofData();d.SetEnable(False)
+        for f in (lo,hi):
+            key=R.RKey();key.SetTime(T(f));cam.AddDofKey(key,d)
+        if [(str(c.GetID()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]!=cuts:
+            raise RuntimeError("Unexpected switch edit")
+        S.SetCurrentCamera(cam);G.ForceViewportUpdate()
+        folder=Path(os.environ["TEMP"])/"DamTapPet-C02-Clear-Reframe-Opposite"
+        folder.mkdir(exist_ok=True);images=[]
+        for f in (lo,lo+22,(lo+hi)//2,hi-14):
+            seek(f,130)
+            if S.GetCurrentCamera().GetID()!=cam.GetID():raise RuntimeError("Unexpected active review camera")
+            path=folder/(str(f)+".png")
+            if not path.exists():G.RenderImage(str(path))
+            if path.is_file() and path.stat().st_size>100:images.append(str(path))
+        seek((lo+hi)//2,70)
+        return {"status":"walking_camera_placed","shot":sh["id"],"actor":actor.GetName(),"camera":cam.GetName(),
+            "keys":after,"basis_cm":[first,last],"candidate":params,"score":score,"images":images,"qa_pass":False}
+    except Exception:
+        G.SetTime(old)
+        if oldcam is not None:S.SetCurrentCamera(oldcam)
+        G.ForceViewportUpdate()
+        raise
+
+
+def _restore_part_camera_board(root,spec,R,window,req):
+    """Restore exact approved track positions and capture the real five-shot board."""
+    import story_command_bridge as bridge
+    from PySide2 import QtCore as C,QtWidgets as W
+    target=_exact_part(root,spec,R,window)
+    G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+    if G.IsPlaying() or W.QApplication.instance().activeModalWidget():raise RuntimeError("Need the live project idle")
+    shots=spec["shots"];ids=[q["id"] for q in shots]
+    if ids!=[f"T2_C{i:02}" for i in range(1,6)] or set(req["cameras"])!=set(ids)-{"T2_C02"}:
+        raise ValueError("Expected the exact revised five-shot storyboard")
+    library=bridge.camera_template()
+    if not library.is_file():raise RuntimeError("Existing native camera template is missing")
+    cameras={c.GetName():c for c in S.GetCameras()}
+    if "T2_C02" not in cameras:raise RuntimeError("Keep the new walking angle")
+    desired=[[q["id"],q["frames"][0]] for q in shots]
+    existing=[[c.GetName(),int(f)] for c,f in S.GetSwitchCameraFrameIndexs(fps)]
+    if any(c not in desired for c in existing):raise RuntimeError("Do not overwrite existing camera choices")
+    oldcam=S.GetCurrentCamera();oldtime=G.GetTime()
+    def seek(f,ms=75):
+        G.SetTime(T(f));G.ForceViewportUpdate()
+        e=C.QEventLoop();C.QTimer.singleShot(ms,e.quit);e.exec_(C.QEventLoop.ExcludeUserInputEvents)
+        if fps.RoundFrameIndex(G.GetTime())!=f:raise RuntimeError("Actual frame changed")
+    for q in shots:
+        if q["id"]=="T2_C02":continue
+        k=req["cameras"][q["id"]]
+        if [x["frame"] for x in k]!=q["frames"] or any(not 30<=x["focal_mm"]<=100 for x in k):
+            raise RuntimeError("Archived camera key scope differs")
+    staged=[];imgs=[]
+    if req.get("fix_adult_only"):
+        adult,=[a for a in S.GetAvatars() if a.GetName()=="ฟ้าใส วัยสาว"]
+        rig={x.GetName():x for x in adult.GetSkeletonComponent().GetSkinBones()}
+        if not {"CC_Base_Hip","CC_Base_Head"}<=set(rig):raise RuntimeError("Exact adult face or body unavailable")
+        prior_folder=(Path(os.environ["TEMP"])/"DamTapPet-P2-Review-5-Cameras-Live")
+        if req.get("use_board_adult_placement"):
+            ctl=adult.GetControl("Transform")
+            places=spec["native_stage"]["shot_placements"]
+            a,b=shots[0]["frames"];c,d=shots[-1]["frames"]
+            cached={}
+            for f in (a,b,b+1,c-1,c,d):
+                q=R.RTransform();ctl.GetValue(T(f),q);cached[f]=q
+            for card,frames in (("T2_C01",(a,b)),("T2_C05",(c,d))):
+                requested=places[card][adult.GetName()]["position_cm"]
+                if any(abs(v)>10000 for v in requested):raise ValueError("Invalid planned adult mark")
+                for f in frames:
+                    tr=cached[f]
+                    tr.T().x,tr.T().y,tr.T().z=requested
+            for f,tr in cached.items():
+                ctl.SetValue(T(f),tr)
+                ctl.SetKeyTransition(T(f),R.ETransitionType_Linear,0.)
+            for f in (a,b,c,d):
+                seek(f);adult.Update()
+                card="T2_C01" if f<=b else "T2_C05"
+                if math.dist(xyz(adult.WorldTransform().T()),places[card][adult.GetName()]["position_cm"])>1:
+                    raise RuntimeError("Adult did not reach the storyboard blocking mark")
+        folder=Path(os.environ["TEMP"])/("DamTapPet-P2-Review-5-Cameras-BoardMark" if req.get("use_board_adult_placement") else "DamTapPet-P2-Review-5-Cameras-Ready")
+        folder.mkdir(exist_ok=True)
+        for q,f in zip(shots,[140,424,665,1030,1910]):
+            n=q["id"];path=folder/(n+".png")
+            if n in ("T2_C01","T2_C05"):
+                cam=cameras[n];keys=[]
+                for frame,u in zip(q["frames"],(0,1)):
+                    seek(frame);adult.Update()
+                    h=xyz(rig["CC_Base_Head"].WorldTransform().T())
+                    p=xyz(rig["CC_Base_Hip"].WorldTransform().T())
+                    aim=[h[0],h[1],.68*h[2]+.32*p[2]]
+                    pos=[aim[0]-54-u*3,aim[1]-175+(6 if n=="T2_C01" else -16)*u,aim[2]+10]
+                    keys.append(dict(frame=frame,position_cm=pos,look_at_cm=aim,focal_mm=(56 if n=="T2_C01" else 51)-u*(0 if n=="T2_C01" else 3),linear=True))
+                staged.append({"camera":n,"keys":bridge.set_camera_keys(R,cam,keys,fps)})
+                seek(f);S.SetCurrentCamera(cam);seek(f,150)
+                if S.GetCurrentCamera().GetID()!=cam.GetID():raise RuntimeError("Unexpected review camera")
+                if path.exists():raise RuntimeError("Refuse to reuse existing adult camera review")
+                G.RenderImage(str(path))
+            else:
+                source=prior_folder/(n+".png")
+                if not source.is_file() or source.stat().st_size<100:raise RuntimeError("Original live shot still went missing")
+                path.write_bytes(source.read_bytes())
+            if not path.is_file() or path.stat().st_size<100:raise RuntimeError("Missing rechecked camera still "+n)
+            imgs.append({"shot":n,"frame":f,"path":str(path)})
+        S.SetCurrentCamera(cameras["T2_C02"]);seek(424)
+        return {"status":"five_live_camera_images","project":str(target),"cuts":existing,"staged":staged,"images":imgs,"qa_pass":False}
+    try:
+        for q in shots:
+            cid=q["id"]
+            if cid=="T2_C02":continue
+            if cid not in cameras:
+                seen={str(c.GetID()) for c in S.GetCameras()}
+                status=R.RFileIO.LoadFile(str(library))
+                new=[c for c in S.GetCameras() if str(c.GetID()) not in seen]
+                if len(new)!=1 or status!=R.RStatus.Success:raise RuntimeError("Camera creation did not uniquely resolve "+cid)
+                cam=new[0];cam.SetName(cid);G.RemoveAllAnimations(cam)
+                if cam.GetName()!=cid:raise RuntimeError("Unexpected camera name")
+                cameras[cid]=cam
+            else:cam=cameras[cid]
+            changes=bridge.set_camera_keys(R,cam,req["cameras"][cid],fps)
+            # Depth of field off only for the multi-character review shots.
+            if cid in ("T2_C03","T2_C04"):
+                d=R.RCameraDofData();d.SetEnable(False)
+                for f in q["frames"]:
+                    k=R.RKey();k.SetTime(T(f));cam.AddDofKey(k,d)
+            staged.append({"camera":cid,"keys":changes})
+        for n,f in desired:
+            if [n,f] not in existing:S.AddSwitchCameraKey(T(f),cameras[n])
+        found=[[c.GetName(),int(f)] for c,f in S.GetSwitchCameraFrameIndexs(fps)]
+        if found!=desired:raise RuntimeError("The camera switch is not exactly the five-shot board")
+        if req.get("fix_live_framing"):
+            actors={a.GetName():a for a in S.GetAvatars()}
+            adult=actors["ฟ้าใส วัยสาว"]
+            peers=[actors["เพื่อนๆ ตอนเด็ก "+str(i)] for i in (1,2)]
+            child=actors["ฟ้าใส วัยเด็ก"]
+            def bone(a,n):
+                return next(b for b in a.GetSkeletonComponent().GetSkinBones() if b.GetName()=="CC_Base_"+n)
+            def points(a,f):
+                seek(f,65);a.Update()
+                return xyz(bone(a,"Head").WorldTransform().T()),xyz(bone(a,"Hip").WorldTransform().T()),bool(a.IsVisible(T(f)))
+            for sh in shots:
+                n=sh["id"];a,b=sh["frames"];cam=cameras[n];keys=[]
+                if n in ("T2_C01","T2_C05"):
+                    for f,u in ((a,0),(b,1)):
+                        head,hip,vis=points(adult,f)
+                        if not vis:raise RuntimeError("Adult was not visible during captured storyboard shot "+n)
+                        aim=[head[0],head[1],.61*head[2]+.39*hip[2]+1]
+                        d=6*u if n=="T2_C01" else -20*u
+                        loc=[aim[0]+115-d*.43,aim[1]-240+d*.91,aim[2]+10]
+                        keys.append(dict(frame=f,position_cm=loc,look_at_cm=aim,focal_mm=(67 if n=="T2_C01" else 62)-u*(0 if n=="T2_C01" else 4),linear=True))
+                elif n in ("T2_C03","T2_C04"):
+                    for f,u in ((a,0),(b,1)):
+                        hp=[points(g,f)[0] for g in peers]
+                        aim=[sum(x[i] for x in hp)/2 for i in range(3)];aim[2]-=15
+                        y=(min(x[1] for x in hp)+148)-(8 if n=="T2_C04" else 5)*u
+                        loc=[aim[0]+(13 if n=="T2_C03" else -12),y,aim[2]+2]
+                        keys.append(dict(frame=f,position_cm=loc,look_at_cm=aim,focal_mm=(24.5 if n=="T2_C03" else 25.0)+u*.6,linear=True))
+                else:
+                    for f,u in ((a,0),(b,1)):
+                        h,hip,vis=points(child,f)
+                        aim=[hip[0],hip[1]+(12*u-2),58]
+                        loc=[aim[0]-245,aim[1]-130+5*u,102]
+                        keys.append(dict(frame=f,position_cm=loc,look_at_cm=aim,focal_mm=35+1.5*u,linear=True))
+                staged.append({"camera":n,"live_position":bridge.set_camera_keys(R,cam,keys,fps)})
+        folder=Path(os.environ["TEMP"])/("DamTapPet-P2-Review-5-Cameras-Live" if req.get("fix_live_framing") else "DamTapPet-P2-Review-5-Cameras")
+        folder.mkdir(exist_ok=True)
+        frames=[140,424,665,1030,1910] if req.get("fix_live_framing") else [140,380,665,1030,1910]
+        for q,f in zip(shots,frames):
+            cid=q["id"];cam=cameras[cid];seek(f);S.SetCurrentCamera(cam);seek(f,145)
+            if S.GetCurrentCamera().GetID()!=cam.GetID():raise RuntimeError("Preview was not on "+cid)
+            png=folder/(cid+".png")
+            if png.exists():raise RuntimeError("Do not reuse an old still")
+            G.RenderImage(str(png))
+            if not png.is_file() or png.stat().st_size<100:raise RuntimeError("No live image for "+cid)
+            imgs.append({"shot":cid,"frame":f,"path":str(png)})
+        S.SetCurrentCamera(cameras["T2_C02"]);seek(380)
+        return {"status":"five_live_camera_images","project":str(target),"cuts":found,"staged":staged,"images":imgs,"qa_pass":False}
+    except Exception:
+        G.SetTime(oldtime)
+        if oldcam is not None:S.SetCurrentCamera(oldcam)
+        G.ForceViewportUpdate()
+        raise
+
+
 def prepare_camera_sequence_native(root,spec,R,window):
+    if spec.get("native_walk_reframe") is not None:
+        if spec["native_walk_reframe"].get("mode")=="restore_five_camera_board":
+            return _restore_part_camera_board(root,spec,R,window,spec["native_walk_reframe"])
+        req=spec["native_walk_reframe"]
+        if req.get("mode")=="part2_native_review_mp4":
+            import story_panel
+            from PySide2 import QtCore as C,QtWidgets as W
+            target=_exact_part(root,spec,R,window)
+            G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+            panel=story_panel._PANEL
+            if G.IsPlaying() or W.QApplication.instance().activeModalWidget() or panel is None or getattr(panel,"_rendering_video",False):
+                raise RuntimeError("Native render is busy or timeline is playing")
+            shotlist=[(q["id"],q["frames"][0]) for q in spec["shots"]]
+            accepted=[("T2_C01",0),("T2_C02",281),("T2_C03",569),("T2_C04",762),("T2_C05",1298)]
+            cuts=[(str(c.GetName()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]
+            if shotlist!=accepted or cuts!=accepted or int(fps.TickPerFrame())!=100 or spec["shots"][-1]["frames"][-1]!=2597:
+                raise RuntimeError("Preview requires the exact live five-camera switch and 60fps source")
+            if fps.RoundFrameIndex(G.GetStartTime())!=0 or fps.RoundFrameIndex(G.GetEndTime()) not in (2597,2598):
+                raise RuntimeError("Preview requires the full live 43.3-second timeline")
+            select=[c for c in window.findChildren(W.QComboBox) if c.objectName()=="qtCameraSwitchAction" and c.isVisible()]
+            if len(select)!=1 or select[0].findText("Switch")<0:raise RuntimeError("Native camera switching is unavailable")
+            select=select[0];before_combo=select.currentIndex()
+            start=G.GetStartTime();end=G.GetEndTime();old=G.GetTime();oldcam=S.GetCurrentCamera();title=window.windowTitle()
+            actual_file_timestamp=target.stat().st_mtime_ns
+            original_selection=list(S.GetSelectedObjects())
+            base=(Path(os.environ["TEMP"])/"DamTapPet-P2-Native-Review-CleanExport").resolve()
+            base.mkdir(exist_ok=True)
+            video=base/"DamTapPet-Part2-Preview.mp4";result_file=base/"result.json";running=base/"running.json"
+            if video.exists() or result_file.exists() or running.exists():
+                raise RuntimeError("This preview request has already been started")
+            running.write_text(json.dumps({"status":"queued","project":str(target),"cuts":cuts,"output":str(video)},ensure_ascii=False),encoding="utf8")
+            panel._rendering_video=True
+            def run_preview():
+                report={}
+                original=None
+                try:
+                    if G.IsPlaying() or window.windowTitle()!=title or W.QApplication.instance().activeModalWidget():
+                        raise RuntimeError("Active scene changed before preview started")
+                    if cuts!=[(str(c.GetName()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]:
+                        raise RuntimeError("Live switch changed before preview started")
+                    select.setCurrentIndex(select.findText("Switch"))
+                    W.QApplication.processEvents()
+                    S.ClearSelectObjects()
+                    G.SetTime(T(0));G.ForceViewportUpdate()
+                    if select.currentText()!="Switch":raise RuntimeError("Switch view did not activate")
+                    original=G.GetRenderExportVideoParameter()
+                    params=G.GetRenderExportVideoParameter()
+                    cm=params.kCommon
+                    cm.nOutputSizeWidth=1920;cm.nOutputSizeHeight=1080
+                    cm.kFps="30"
+                    cm.bFinalRender=True; cm.bHighQualityDof=False
+                    params.kCommon=cm
+                    params.strFormat="MP4";params.bAlphaOnly=False
+                    G.SetRenderExportParameter(params)
+                    got=G.GetRenderExportVideoParameter();actual=got.kCommon
+                    dim=[int(actual.nOutputSizeWidth),int(actual.nOutputSizeHeight)]
+                    rate=float(actual.kFps.ToFloat()) if hasattr(actual.kFps,"ToFloat") else float(str(actual.kFps).strip().lower().replace("fps","").strip())
+                    if dim!=[1920,1080] or abs(rate-30)>.01 or got.bAlphaOnly or not actual.bFinalRender:
+                        raise RuntimeError("iClone did not apply 480p / 30fps preview: "+str([dim,rate]))
+                    panel._set_status("กำลังเรนเดอร์พรีวิวท่อน 2 ครบ 5 กล้อง")
+                    running.write_text(json.dumps({"status":"rendering","output":str(video),"camera_cuts":cuts},ensure_ascii=False),encoding="utf8")
+                    status=G.RenderVideo(T(0),T(2597),str(video))
+                    if status.IsError():raise RuntimeError("Native render failed (status "+str(status.GetStatusCode())+")")
+                    if not video.is_file() or video.stat().st_size<1024:raise RuntimeError("No preview file from iClone")
+                    if target.stat().st_mtime_ns!=actual_file_timestamp:raise RuntimeError("The canonical file changed during render")
+                    report={"status":"preview_rendered","file":str(video),"cuts":cuts,"dimensions":dim,"fps":rate,"bytes":video.stat().st_size,"source_saved":False}
+                except Exception as exc:
+                    report={"status":"preview_failed","error":repr(exc),"file":str(video)}
+                finally:
+                    try:
+                        if original is not None:G.SetRenderExportParameter(original)
+                        if window.windowTitle()==title:
+                            G.SetStartTime(start);G.SetEndTime(end)
+                            if before_combo>=0 and before_combo<select.count():select.setCurrentIndex(before_combo)
+                            if oldcam is not None and select.currentText()!="Switch":S.SetCurrentCamera(oldcam)
+                            S.ClearSelectObjects()
+                            for obj in original_selection:S.SelectObject(obj)
+                            G.SetTime(old);G.ForceViewportUpdate()
+                    except Exception as exc:
+                        report["settings_restore_warning"]=repr(exc)
+                    panel._rendering_video=False
+                    result_file.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf8")
+                    panel._set_status("พรีวิวท่อน 2 เสร็จ รอตรวจไฟล์" if report.get("status")=="preview_rendered" else "พรีวิวท่อน 2 ไม่สำเร็จ")
+            C.QTimer.singleShot(1100,run_preview)
+            return {"status":"native_preview_queued","project":str(target),"output":str(video),"receipt_file":str(result_file),"cuts":cuts,"qa_pass":False}
+        if req.get("mode")=="peer_reaction_bolder":
+            from PySide2 import QtCore as C,QtWidgets as W
+            target=_exact_part(root,spec,R,window)
+            G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+            if G.IsPlaying() or W.QApplication.instance().activeModalWidget():raise RuntimeError("Scene currently busy")
+            shot3,=[q for q in spec["shots"] if q["id"]=="T2_C03"]
+            shot4,=[q for q in spec["shots"] if q["id"]=="T2_C04"]
+            if shot3["frames"]!=[569,761] or shot4["frames"]!=[762,1297]:raise RuntimeError("Reaction range changed")
+            cams={str(c.GetName()):c for c in S.GetCameras()}
+            cuts=[[str(c.GetName()),int(f)] for c,f in S.GetSwitchCameraFrameIndexs(fps)]
+            if ["T2_C03",569] not in cuts or ["T2_C04",762] not in cuts:raise RuntimeError("Wrong story switches")
+            cast={a.GetName():a for a in S.GetAvatars()}
+            def seek(f,ms=55):
+                G.SetTime(T(f));G.ForceViewportUpdate()
+                e=C.QEventLoop();C.QTimer.singleShot(ms,e.quit);e.exec_(C.QEventLoop.ExcludeUserInputEvents)
+                if fps.RoundFrameIndex(G.GetTime())!=f:raise RuntimeError("The review timeline changed")
+            history=[];plans=[]
+            for i in (1,2):
+                a=cast["เพื่อนๆ ตอนเด็ก "+str(i)];fc=a.GetFaceComponent();available=set(fc.GetExpressionNames(""))
+                names=list(("Brow_Drop_Left","Brow_Drop_Right") if i==1 else ("Brow_Drop_L","Brow_Drop_R"))
+                names+=["Eye_Squint_L","Eye_Squint_R","Mouth_Frown_L","Mouth_Frown_R"]
+                if not set(names)<=available:raise RuntimeError("Missing exact marks for "+a.GetName())
+                residual=list(fc.GetExpressionWeights(T(1297),names));entry=list(fc.GetExpressionWeights(T(569),names))
+                if i==1:
+                    peak=[.97,.82,.60,.46,.90,.96]
+                    alt=[.94,.80,.54,.44,.90,.94]
+                    fs=[(569,entry),(589,.26),(628,.72),(665,1.),(711,.81),(753,.66),(782,.73),
+                        (860,.88),(949,1.),(1029,.94),(1105,.84),(1181,.72),(1257,.42),(1297,residual)]
+                else:
+                    peak=[.87,.98,.47,.72,.66,.96]
+                    alt=[.83,.93,.44,.67,.63,.91]
+                    fs=[(569,entry),(602,.26),(639,.79),(676,1.),(722,.78),(761,.68),(794,.74),
+                        (879,.87),(982,1.),(1029,.97),(1120,.85),(1191,.77),(1264,.37),(1297,residual)]
+                keys=[]
+                for f,k in fs:
+                    vv=[round(float(y),4) for y in k] if isinstance(k,list) else [round(v*k,4) for v in (peak if f<762 else alt)]
+                    keys.append((f,vv))
+                baseline=[]
+                for f in (568,665,1029,1298):
+                    seek(f);a.Update()
+                    baseline.append([f,[round(float(v),3) for v in fc.GetExpressionWeights(T(f),names)]])
+                plans.append((a,fc,names,keys,baseline))
+            for a,fc,names,keys,baseline in plans:
+                fc.BeginKeyEditing()
+                try:
+                    for f,v in keys:fc.AddExpressionKeys(T(f),names,v,T(8))
+                finally:fc.EndKeyEditing()
+                verify=[]
+                for f,expected in keys:
+                    seek(f);a.Update()
+                    got=[round(float(k),4) for k in fc.GetExpressionWeights(T(f),names)]
+                    verify.append([f,got,round(max(abs(x-y) for x,y in zip(got,expected)),5)])
+                out_guard=[]
+                for f in (568,1298):
+                    seek(f);a.Update()
+                    out_guard.append([f,[round(float(v),3) for v in fc.GetExpressionWeights(T(f),names)]])
+                history.append({"actor":a.GetName(),"channels":names,"baseline":baseline,"readback":verify,"outside":out_guard})
+            folder=Path(os.environ["TEMP"])/"DamTapPet-P2-Bolder-Peer-Reactions"
+            folder.mkdir(exist_ok=True);images=[]
+            for cname,f in (("T2_C03",665),("T2_C04",1029)):
+                cam=cams[cname];seek(f);S.SetCurrentCamera(cam);seek(f,125)
+                if S.GetCurrentCamera().GetID()!=cam.GetID():raise RuntimeError("Wrong camera in reaction review")
+                out=folder/(cname+".png")
+                if out.exists():raise RuntimeError("Do not reuse reaction review still")
+                G.RenderImage(str(out))
+                if not out.is_file() or out.stat().st_size<100:raise RuntimeError("Missing native reaction image")
+                images.append({"shot":cname,"frame":f,"path":str(out)})
+            return {"status":"stronger_two_peer_reactions","project":str(target),"evidence":history,"images":images,"qa_pass":False}
+        if req.get("mode")=="peer_two_shots_no_ground":
+            import story_command_bridge as bridge
+            from PySide2 import QtCore as C,QtWidgets as W
+            target=_exact_part(root,spec,R,window)
+            G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+            if G.IsPlaying() or W.QApplication.instance().activeModalWidget():raise RuntimeError("Scene currently busy")
+            shots=[q for q in spec["shots"] if q["id"] in ("T2_C03","T2_C04")]
+            allcuts=[(str(cam.GetName()),int(f)) for cam,f in S.GetSwitchCameraFrameIndexs(fps)]
+            if len(shots)!=2 or any((q["id"],q["frames"][0]) not in allcuts for q in shots):
+                raise RuntimeError("Missing exact two reaction camera cuts")
+            cams={c.GetName():c for c in S.GetCameras()}
+            av={c.GetName():c for c in S.GetAvatars()}
+            actors=[av["เพื่อนๆ ตอนเด็ก "+str(i)] for i in (1,2)]
+            heads=[next(k for k in a.GetSkeletonComponent().GetSkinBones() if k.GetName()=="CC_Base_Head") for a in actors]
+            hips=[next(k for k in a.GetSkeletonComponent().GetSkinBones() if k.GetName()=="CC_Base_Hip") for a in actors]
+            folder=Path(os.environ["TEMP"])/"DamTapPet-P2-C03-C04-Upper-Without-Floor"
+            folder.mkdir(exist_ok=True)
+            def seek(f,ms=82):
+                G.SetTime(T(f));G.ForceViewportUpdate()
+                e=C.QEventLoop();C.QTimer.singleShot(ms,e.quit);e.exec_(C.QEventLoop.ExcludeUserInputEvents)
+                if fps.RoundFrameIndex(G.GetTime())!=f:raise RuntimeError("The review timeline changed")
+            results=[];images=[]
+            for i,sh in enumerate(shots):
+                cid=sh["id"];cam=cams[cid];lo,hi=sh["frames"];ks=[]
+                for f,u in ((lo,0),(hi,1)):
+                    seek(f)
+                    for actor in actors:actor.Update()
+                    if not all(actor.IsVisible(T(f)) for actor in actors):raise RuntimeError("Both peers must be present")
+                    h=[xyz(k.WorldTransform().T()) for k in heads];hip=[xyz(k.WorldTransform().T()) for k in hips]
+                    z=max(v[2] for v in h)-35
+                    at=[sum(v[0] for v in h)/2,sum(v[1] for v in h)/2,z]
+                    shift=-16 if i==0 else 18
+                    loc=[at[0]+shift,min(v[1] for v in h)+148-4*u,z-67]
+                    kv=dict(frame=f,position_cm=loc,look_at_cm=at,focal_mm=(26.5 if i==0 else 28.0)+.9*u,linear=True)
+                    ks.append(kv)
+                keys=bridge.set_camera_keys(R,cam,ks,fps)
+                results.append({"camera":cid,"keys":keys})
+                S.SetCurrentCamera(cam)
+                for f in (lo,(lo+hi)//2,hi):
+                    seek(f,110)
+                    if S.GetCurrentCamera().GetID()!=cam.GetID():raise RuntimeError("Unexpected active camera")
+                    j=folder/(cid+"-"+str(f)+".png")
+                    if j.exists():raise RuntimeError("Refuse reuse of an older still")
+                    G.RenderImage(str(j))
+                    if not j.is_file() or j.stat().st_size<100:raise RuntimeError("Native review still missing")
+                    images.append({"shot":cid,"frame":f,"path":str(j)})
+            if allcuts!=[(str(cam.GetName()),int(f)) for cam,f in S.GetSwitchCameraFrameIndexs(fps)]:
+                raise RuntimeError("Cut list was changed by framing")
+            S.SetCurrentCamera(cams["T2_C03"]);seek(sum(shots[0]["frames"])//2)
+            return {"status":"peer_angles_reframed","project":str(target),"keys":results,"images":images,"cuts":allcuts,"qa_pass":False}
+        if req.get("mode")=="c02_easy_eyeline_keys":
+            from PySide2 import QtCore as C, QtWidgets as W
+            target=_exact_part(root,spec,R,window)
+            G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+            if G.IsPlaying() or W.QApplication.instance().activeModalWidget():raise RuntimeError("Scene currently busy")
+            sh,=[q for q in spec["shots"] if q["id"]=="T2_C02"]
+            lo,hi=sh["frames"]
+            cam,=[c for c in S.GetCameras() if c.GetName()==sh["id"]]
+            actors={a.GetName():a for a in S.GetAvatars()}
+            child=actors["ฟ้าใส วัยเด็ก"]
+            peers=[actors["เพื่อนๆ ตอนเด็ก "+str(i)] for i in (1,2)]
+            sk=child.GetSkeletonComponent()
+            if len([sk.GetClip(i) for i in range(sk.GetClipCount()) if "female_walk_mixamo" in sk.GetClip(i).GetRtsLayerControlName() and abs(sk.GetClip(i).GetSpeed()-.75)<.001])!=3:
+                raise RuntimeError("Keep the verified three slow C02 body clips")
+            def seek(f,wait=42):
+                G.SetTime(T(f));child.Update()
+                for p in peers:p.Update()
+                G.ForceViewportUpdate()
+                e=C.QEventLoop();C.QTimer.singleShot(wait,e.quit);e.exec_(C.QEventLoop.ExcludeUserInputEvents)
+                if fps.RoundFrameIndex(G.GetTime())!=f:raise RuntimeError("Live scene time changed")
+            def bones(a):
+                return {str(k.GetName())[8:]:k for k in a.GetSkeletonComponent().GetSkinBones() if str(k.GetName()).startswith("CC_Base_")}
+            cb=bones(child);rigs=[bones(p) for p in peers]
+            def world(n):return xyz(n.WorldTransform().T())
+            def ori(n):
+                q=n.WorldTransform().R()
+                return [float(getattr(q,k)) for k in "xyzw"]
+            def deg(a,b):
+                return math.degrees(2*math.acos(min(1,abs(sum(u*v for u,v in zip(a,b))))))
+            def limit(v,a,b):return max(a,min(v,b))
+            def rotation_axis(parent):
+                q=ori(parent);x,y,z,w=-q[0],-q[1],-q[2],q[3]
+                return R.RVector3(2*(x*z+y*w),2*(y*z-x*w),1-2*(x*x+y*y))
+            def direction(n,eyes,t):
+                h=world(n);e=[world(z) for z in eyes]
+                f=[(e[0][k]+e[1][k])*.5-h[k] for k in range(2)]
+                d=[t[k]-h[k] for k in range(2)]
+                if math.hypot(*f)<1 or math.hypot(*d)<5:return 0.
+                return math.degrees(math.atan2(f[0]*d[1]-f[1]*d[0],f[0]*d[0]+f[1]*d[1]))
+            checks=[lo,lo+30,lo+55,lo+84,lo+113,lo+142,lo+173,lo+199,lo+228,hi]
+            eyes_only=bool(req.get("eyes_only"))
+            results=[]
+            for i,(actor,bs) in enumerate(zip(peers,rigs)):
+                h=bs["Head"];eyes=[bs[k] for k in ("L_Eye","R_Eye")]
+                sk=actor.GetSkeletonComponent();cl=sk.GetClipByTime(T(lo+30))
+                if cl is None or cl.GetClipLength().ToFloat()<T(hi-lo+1).ToFloat():
+                    raise RuntimeError("Peer already has incompatible body coverage")
+                layer=cl.GetControl("Layer",h).GetDataBlock()
+                dof=[layer.GetControl("Rotation/Rotation"+a) for a in "XYZ"]
+                if any(q is None for q in dof):raise RuntimeError("Head-only controls not present")
+                fc=actor.GetFaceComponent();names=fc.GetExpressionNames("")
+                expr_names=[n for n in ("Eye_Look_Left_L","Eye_Look_Left_R","Eye_Look_Right_L","Eye_Look_Right_R") if n in names]
+                if len(expr_names)!=4:expr_names=[]
+                eye_layer=[]
+                if not expr_names and eyes_only:
+                    for eyebone in eyes:
+                        block=cl.GetControl("Layer",eyebone)
+                        if block is None:raise RuntimeError("This peer profile has no separate eyeball animation layer: "+actor.GetName())
+                        db=block.GetDataBlock()
+                        controls=[db.GetControl("Rotation/Rotation"+v) for v in "XYZ"]
+                        if any(c is None for c in controls):raise RuntimeError("No safe eye-bone rotation controls: "+actor.GetName())
+                        eye_layer.append(controls)
+                delay=i*7
+                keyframes=sorted({lo,lo+17+delay,lo+34+delay,lo+56+delay,lo+81+delay,lo+107+delay,
+                                  lo+132+delay,lo+157+delay,lo+181+delay,lo+206+delay,lo+229+delay,hi})
+                plans=[];original=[]
+                for f in checks:
+                    seek(f)
+                    original.append([ori(bs[k]) for k in ("Head","Spine02","Pelvis")])
+                prev=0.
+                for f in keyframes:
+                    seek(f)
+                    t=cl.SceneTimeToClipTime(T(f))
+                    initial=[float(c.GetValue(t,0.)[1]) for c in dof]
+                    yaw=direction(h,eyes,world(cb["Head"]))
+                    u=f-lo-delay
+                    env=limit(u/35.,0,1)*limit((234-u)/49.,0,1)
+                    turn=limit(yaw*.42,-16.5,16.5)*env
+                    if f!=hi:turn=limit(turn,prev-6.5,prev+6.5)
+                    if eyes_only:turn=0.
+                    prev=turn
+                    q=R.RQuaternion();q.FromAxisAngle(rotation_axis(h.GetParent()),math.radians(turn))
+                    d=[float(v) for v in q.ToRotationMatrix().ToEulerAngle(R.EEulerOrder_XYZ,0.,0.,0.)[:3]]
+                    values=[x+y for x,y in zip(initial,d)]
+                    # CC directional eye channels; choose a small opposite-side correction before the head catches up.
+                    eye=limit((yaw-turn)*.004,-.23,.23)*env
+                    ww=[round(max(0,eye if "_Left_" in n else -eye),4) for n in expr_names]
+                    sockets=[]
+                    for eyebone,controls in zip(eyes,eye_layer):
+                        rate=limit(yaw*.35,-12,12)*env
+                        delta=R.RQuaternion();delta.FromAxisAngle(rotation_axis(eyebone.GetParent()),math.radians(rate))
+                        vv=delta.ToRotationMatrix().ToEulerAngle(R.EEulerOrder_XYZ,0.,0.,0.)[:3]
+                        sockets.append([float(c.GetValue(t,0.)[1])+w for c,w in zip(controls,vv)])
+                    plans.append((f,t,values,round(yaw,2),round(turn,2),ww,sockets))
+                for f,t,values,yaw,turn,ww,sockets in plans:
+                    if not eyes_only:
+                        for c,v in zip(dof,values):c.SetValue(t,v)
+                    if expr_names:fc.AddExpressionKeys(T(f),expr_names,ww,T(0))
+                    for controls,vv in zip(eye_layer,sockets):
+                        for c,v in zip(controls,vv):c.SetValue(t,v)
+                eye_receipt=[]
+                for f,t,values,yaw,turn,ww,sockets in plans:
+                    seek(f)
+                    if expr_names:
+                        got=[float(v) for v in fc.GetExpressionWeights(T(f),expr_names)]
+                        eye_receipt.append([f,ww,[round(v,4) for v in got]])
+                    else:
+                        got=[[float(k.GetValue(t,0.)[1]) for k in c] for c in eye_layer]
+                        diff=max((abs(v-w) for z,q in zip(got,sockets) for v,w in zip(z,q)),default=0)
+                        if diff>.004:raise RuntimeError("Eyeball key differed on readback")
+                        eye_receipt.append([f,sockets,got])
+                measurements=[]
+                for f,base in zip(checks,original):
+                    seek(f)
+                    d=[round(deg(q,ori(bs[k])),2) for q,k in zip(base,("Head","Spine02","Pelvis"))]
+                    measurements.append({"frame":f,"head_delta":d[0],"spine_delta":d[1],"pelvis_delta":d[2],
+                                         "relative_target_yaw":round(direction(h,eyes,world(cb["Head"])),2)})
+                results.append({"actor":actor.GetName(),"eye_channels":expr_names or ["L_Eye","R_Eye"],
+                                "head_keys":[[q[0],q[3],q[4],q[5]] for q in plans],
+                                "measured":measurements,"eye_readback":eye_receipt,
+                                "max_head_deg":max(q["head_delta"] for q in measurements),
+                                "max_body_deg":max(max(q["spine_delta"],q["pelvis_delta"]) for q in measurements)})
+            S.SetCurrentCamera(cam);seek(449,85)
+            return {"status":"peer_head_eye_keys_checked","shot":sh["id"],"actors":results,"qa_pass":False}
+        if req.get("mode")=="c02_slow_walk_peer_gaze":
+            import story_command_bridge as bridge
+            import native_insert_walk
+            from PySide2 import QtCore as C, QtWidgets as W
+            target=_exact_part(root,spec,R,window)
+            G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+            if G.IsPlaying() or W.QApplication.instance().activeModalWidget():raise RuntimeError("Scene currently busy")
+            sh,=[q for q in spec["shots"] if q["id"]=="T2_C02"]
+            lo,hi=sh["frames"];end=hi+1
+            if end-lo!=288:raise RuntimeError("Expected the exact four-cycle working shot")
+            cam,=[c for c in S.GetCameras() if c.GetName()==sh["id"]]
+            actors={a.GetName():a for a in S.GetAvatars()}
+            actor=actors[req["actor"]]
+            peers=[actors["เพื่อนๆ ตอนเด็ก "+str(i)] for i in (1,2)]
+            sk=actor.GetSkeletonComponent()
+            cs=[(str(c.GetName()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]
+            if ("T2_C02",lo) not in cs:raise RuntimeError("Wrong camera timeline")
+            def row(c):
+                f=fps.RoundFrameIndex(c.ClipTimeToSceneTime(T(0)))
+                return (f,f+fps.RoundFrameIndex(c.GetClipLength()),str(c.GetRtsLayerControlName()))
+            def clips():return [sk.GetClip(i) for i in range(sk.GetClipCount())]
+            def spans():return sorted(row(c) for c in clips())
+            gaze_only=bool(req.get("gaze_only"))
+            before=spans()
+            if [list(x) for x in before]!=req["expected_before"] or any("female_walk_mixamo" not in n for a,b,n in before if lo<=a<end):
+                raise RuntimeError("Working walk topology changed; no writes: "+str(before))
+            src=Path(req["path"]).resolve()
+            lib=Path(json.loads((root/"paths.local.json").read_text(encoding="utf-8-sig"))["MOTION"]).resolve()
+            if lib not in src.parents or src.name!="female_walk_mixamo.rlMotion" or not src.is_file() or hashlib.sha256(src.read_bytes()).hexdigest()!=req["sha256"]:
+                raise RuntimeError("Use only the same verified unarmed walk")
+            def bones(a):
+                return {str(k.GetName())[8:]:k for k in a.GetSkeletonComponent().GetSkinBones() if str(k.GetName()).startswith("CC_Base_")}
+            child=bones(actor); people=[bones(p) for p in peers]
+            wanted=("Hip","Head","L_Foot","R_Foot","L_Hand","R_Hand","L_Forearm","R_Forearm")
+            if set(wanted)-set(child):raise RuntimeError("The actor gait rig is missing")
+            settings=G.GetMotionSettingOptions()
+            selection=list(S.GetSelectedObjects())
+            old=G.GetTime();camera0=S.GetCurrentCamera()
+            def seek(f,ms=46):
+                G.SetTime(T(f));actor.Update()
+                for p in peers:p.Update()
+                G.ForceViewportUpdate()
+                e=C.QEventLoop();C.QTimer.singleShot(ms,e.quit);e.exec_(C.QEventLoop.ExcludeUserInputEvents)
+                if fps.RoundFrameIndex(G.GetTime())!=f:raise RuntimeError("Scene time changed")
+            def grab(f):
+                seek(f)
+                return {n:xyz(child[n].WorldTransform().T()) for n in wanted}
+            def orient(n):
+                q=n.WorldTransform().R()
+                return [float(getattr(q,k)) for k in "xyzw"]
+            def deg(a,b):
+                return math.degrees(2*math.acos(min(1,abs(sum(u*v for u,v in zip(a,b))))))
+            baseline=[grab(f)["Hip"] for f in (lo,hi)]
+            lookframes=[lo,lo+28,lo+66,lo+105,lo+142,lo+174,lo+200,lo+228,hi]
+            pre=[]
+            for f in lookframes:
+                seek(f)
+                pre.append([(orient(q["Head"]),orient(q["Spine02"]),orient(q["Pelvis"])) for q in people])
+            try:
+                if not gaze_only:
+                    G.SetMotionSettingOptions(R.EMotionSettingOption_AlignActorMotion)
+                    for i in range(4):
+                        remaining=[c for c in clips() if lo<=row(c)[0]<end]
+                        if not remaining:break
+                        sk.DeleteClip(remaining[-1])
+                    if any(lo<=v[0]<end for v in spans()):raise RuntimeError("Failed to clear exactly the old walking beats")
+                    S.ClearSelectObjects();S.SelectObject(actor)
+                    for a in (lo,lo+96,lo+192):
+                        seek(a)
+                        st=R.RFileIO.LoadFile(str(src));c=sk.GetClipByTime(T(a))
+                        if st!=R.RStatus.Success or not c or row(c)[:2]!=(a,a+72):raise RuntimeError("Raw walk cycle expected 72 frames")
+                        c.SetSpeed(.75)
+                        if row(c)[:2]!=(a,a+96):raise RuntimeError("Expected a 96-frame slow cycle")
+                    actual=spans()
+                    if [(a,b) for a,b,n in actual if lo<=a<end]!=[(lo,lo+96),(lo+96,lo+192),(lo+192,end)]:
+                        raise RuntimeError("Slow blocks did not fill the camera card")
+                    if actual[0]!=before[0]:raise RuntimeError("A preceding clip changed")
+                    if not any(a==end and b==before[-1][1] for a,b,n in actual):
+                        q=sk.AddClip(T(end))
+                        if not q:raise RuntimeError("Could not restore the following existing neutral range")
+                        q.SetLength(T(before[-1][1]-end))
+                seams=[round(math.dist(grab(f-1)["Hip"],grab(f)["Hip"]),3) for f in (lo+96,lo+192)]
+                samples=[grab(f) for f in range(lo+10,end-8,6)]
+                gait=native_insert_walk.gait_metrics(samples[:15])
+                head_motion=sum(1 for p in samples if all(p[s+"_Hand"][2]<p[s+"_Forearm"][2] for s in ("L","R")))
+                newpath=[grab(f) for f in (lo,lo+72,lo+144,lo+216,hi)]
+                if not gait["qualified"] or max(seams)>12 or head_motion<len(samples)-2:
+                    raise RuntimeError("Slow natural gait did not verify: "+str([seams,gait,head_motion,len(samples)]))
+                names=[];gaze_errors=[]
+                for i,p in enumerate(peers):
+                    try:
+                        la=p.GetSkeletonComponent().GetLookAtComponent()
+                        st=la.AddLookAtKey(T(lo),T(lo),child["Head"],0.,0.)
+                        if st is not None and st!=R.RStatus.Success:raise RuntimeError("Native Look At target was not accepted: "+str(st))
+                        seek(lo+1)
+                        controls=[]
+                        for body in (False,True):
+                            db=la.GetLookAtWeightDataBlock(body)
+                            if db is None:raise RuntimeError("Native Look At "+("Body" if body else "Head")+" weight channel did not materialize")
+                            aa=[str(a.GetName()) for a in db.GetAttributes()]
+                            c=next((db.GetControl(k) for k in aa if "weight" in k.casefold() and db.GetControl(k)),None)
+                            if c is None and len(aa)==1:c=db.GetControl(aa[0])
+                            if c is None:raise RuntimeError("No supported Head/Body Weight animation control: "+str(aa))
+                            controls.append(c)
+                        delay=8*i
+                        weights=[(lo,0),(lo+20+delay,.10),(lo+50+delay,.27),(lo+98+delay,.37),
+                                 (lo+136+delay,.27),(lo+173+delay,.10),(lo+206+delay,0),(hi,0)]
+                        for f,w in weights:
+                            controls[0].SetValue(T(f),w);controls[1].SetValue(T(f),0.)
+                        obs=[(f,round(float(controls[0].GetValue(T(f),0.)[1]),3),round(float(controls[1].GetValue(T(f),0.)[1]),3)) for f,w in weights]
+                        if any(abs(w-h)>.02 or abs(b)>.001 for (_,w),(_,h,b) in zip(weights,obs)):
+                            raise RuntimeError("Native head/body look-at weights did not read back")
+                        names.append({"name":p.GetName(),"weights":obs})
+                    except Exception as e:gaze_errors.append([p.GetName(),str(e)])
+                gaze=[]
+                angles=[]
+                for f,bb in zip(lookframes,pre):
+                    seek(f)
+                    angles.append([f,[(round(deg(pr[0],orient(n["Head"])),2),round(deg(pr[1],orient(n["Spine02"])),2),round(deg(pr[2],orient(n["Pelvis"])),2)) for n,pr in zip(people,bb)]])
+                for i,p in enumerate(peers):
+                    v=[r[1][i] for r in angles]
+                    gaze.append({"actor":p.GetName(),"head_delta_deg":max(x[0] for x in v),"spine_delta_deg":max(x[1] for x in v),"pelvis_delta_deg":max(x[2] for x in v)})
+                # Recenter the already accepted no-ground angle on the now shorter path.
+                start,stop=newpath[0]["Head"],newpath[-1]["Head"];z=sum(r["Head"][2] for r in newpath)/len(newpath)
+                keys=[]
+                for f,u in ((lo,0),(hi,1)):
+                    h=[start[i]+(stop[i]-start[i])*u for i in range(3)]
+                    keys.append(dict(frame=f,position_cm=[h[0]-22,h[1]-206+5*u,z-29],
+                                     look_at_cm=[h[0],h[1]+4-8*u,z-1],focal_mm=67+1.8*u,linear=True))
+                bridge.set_camera_keys(R,cam,keys,fps)
+                if cs!=[(str(c.GetName()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]:raise RuntimeError("Camera cuts changed")
+                folder=Path(os.environ["TEMP"])/"DamTapPet-P2-C02-Slow-And-Gaze-Active"
+                folder.mkdir(exist_ok=True);images=[]
+                S.SetCurrentCamera(cam)
+                for f in (lo+32,lo+108,lo+168,hi):
+                    seek(f,92)
+                    if S.GetCurrentCamera().GetID()!=cam.GetID():break
+                    file=folder/(str(f)+".png")
+                    if not file.exists():G.RenderImage(str(file))
+                    if file.is_file() and file.stat().st_size>100:images.append(str(file))
+                seek(lo+168,70)
+                return {"status":"slow_walk_and_gaze_review","shot":sh["id"],"speed":.75,"before":before,"after":spans(),"seams_cm":seams,"gait":gait,
+                        "travel_cm":[math.dist(*baseline),math.dist(newpath[0]["Hip"],newpath[-1]["Hip"])],"target_weights":names,"gaze_errors":gaze_errors,
+                        "angles":angles,"gaze_measurement":gaze,"images":images,"qa_pass":False}
+            finally:
+                G.SetMotionSettingOptions(settings)
+                S.ClearSelectObjects()
+                for o in selection:S.SelectObject(o)
+                G.ForceViewportUpdate()
+        if req.get("mode")=="c02_walking_no_floor":
+            import story_command_bridge as bridge
+            from PySide2 import QtCore as C, QtWidgets as W
+            target=_exact_part(root,spec,R,window)
+            G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+            if G.IsPlaying() or W.QApplication.instance().activeModalWidget():raise RuntimeError("Scene currently busy")
+            sh,=[q for q in spec["shots"] if q["id"]=="T2_C02"]
+            lo,hi=sh["frames"]
+            cs=[(str(c.GetName()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]
+            if ("T2_C02",lo) not in cs:raise RuntimeError("Exact walking camera switch is not active")
+            cam,=[c for c in S.GetCameras() if c.GetName()==sh["id"]]
+            actor,=[a for a in S.GetAvatars() if a.GetName()==req["actor"]]
+            sk=actor.GetSkeletonComponent()
+            clips=[str(sk.GetClip(i).GetRtsLayerControlName()) for i in range(sk.GetClipCount())]
+            if not any("female_walk_mixamo" in v for v in clips):raise RuntimeError("Expected the approved walking asset")
+            head,=[x for x in sk.GetSkinBones() if x.GetName()=="CC_Base_Head"]
+            def seek(f,wait=65):
+                G.SetTime(T(f));G.ForceViewportUpdate()
+                e=C.QEventLoop();C.QTimer.singleShot(wait,e.quit);e.exec_(C.QEventLoop.ExcludeUserInputEvents)
+                if fps.RoundFrameIndex(G.GetTime())!=f:raise RuntimeError("Unexpected live frame")
+            sampled=[]
+            for f in (lo,lo+72,lo+144,lo+216,hi):
+                seek(f);actor.Update()
+                if not actor.IsVisible(T(f)):raise RuntimeError("Expected the real child on this card")
+                sampled.append(xyz(head.WorldTransform().T()))
+            start,stop=sampled[0],sampled[-1]
+            if math.dist(start,stop)<150:raise RuntimeError("The expected walk across the set is not present")
+            z=sum(a[2] for a in sampled)/len(sampled)
+            anchors=[]
+            for f,u in ((lo,0),(hi,1)):
+                h=[start[i]+(stop[i]-start[i])*u for i in range(3)]
+                aim=[h[0],h[1]+4-8*u,z-1]
+                loc=[h[0]-22,h[1]-206+5*u,z-29]
+                anchors.append(dict(frame=f,position_cm=loc,look_at_cm=aim,focal_mm=67+1.8*u,linear=True))
+            keys=bridge.set_camera_keys(R,cam,anchors,fps)
+            if cs!=[(str(c.GetName()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]:
+                raise RuntimeError("Cut list changed unexpectedly")
+            folder=Path(os.environ["TEMP"])/"DamTapPet-P2-C02-Walking-Clear"
+            folder.mkdir(exist_ok=True);captures=[]
+            S.SetCurrentCamera(cam)
+            for f in (lo,307,380,424,500,hi):
+                seek(f,100)
+                if S.GetCurrentCamera().GetID()!=cam.GetID():raise RuntimeError("Wrong camera in native review")
+                out=folder/(str(f)+".png")
+                if out.exists():raise RuntimeError("Existing still not reused")
+                G.RenderImage(str(out))
+                if not out.is_file() or out.stat().st_size<100:raise RuntimeError("Missing camera still")
+                captures.append({"frame":f,"path":str(out)})
+            seek(424)
+            return {"status":"walking_camera_above_floor","project":str(target),"shot":sh["id"],"keys":keys,"images":captures,"cuts":cs,"qa_pass":False}
+        if req.get("mode")=="c01_full_head_no_floor":
+            import story_command_bridge as bridge
+            from PySide2 import QtCore as C, QtWidgets as W
+            target=_exact_part(root,spec,R,window)
+            G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+            if G.IsPlaying() or W.QApplication.instance().activeModalWidget():raise RuntimeError("Scene currently busy")
+            sh,=[q for q in spec["shots"] if q["id"]=="T2_C01"]
+            lo,hi=sh["frames"]
+            cs=[(str(c.GetName()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]
+            if not cs or cs[0]!=("T2_C01",lo):raise RuntimeError("Exact opening camera switch is not active")
+            cam,=[c for c in S.GetCameras() if c.GetName()==sh["id"]]
+            adult,=[a for a in S.GetAvatars() if a.GetName()==req["actor"]]
+            b,=[x for x in adult.GetSkeletonComponent().GetSkinBones() if x.GetName()=="CC_Base_Head"]
+            def seek(f,wait=85):
+                G.SetTime(T(f));G.ForceViewportUpdate()
+                e=C.QEventLoop();C.QTimer.singleShot(wait,e.quit);e.exec_(C.QEventLoop.ExcludeUserInputEvents)
+                if fps.RoundFrameIndex(G.GetTime())!=f:raise RuntimeError("Live frame changed during check")
+            kk=[]; heads=[]
+            for f,u in ((lo,0),(hi,1)):
+                seek(f);adult.Update()
+                if not adult.IsVisible(T(f)):raise RuntimeError("Adult is not visible in opening")
+                hd=xyz(b.WorldTransform().T());heads.append(hd)
+                loc=[hd[0]-52,hd[1]-173+5*u,hd[2]-15.]
+                aim=[hd[0],hd[1],hd[2]+4.]
+                kk.append(dict(frame=f,position_cm=loc,look_at_cm=aim,focal_mm=85+1.3*u,linear=True))
+            keys=bridge.set_camera_keys(R,cam,kk,fps)
+            if cs!=[(str(c.GetName()),int(f)) for c,f in S.GetSwitchCameraFrameIndexs(fps)]:
+                raise RuntimeError("Cut list changed unexpectedly")
+            folder=Path(os.environ["TEMP"])/"DamTapPet-P2-C01-Headroom-Close"
+            folder.mkdir(exist_ok=True); captures=[]
+            S.SetCurrentCamera(cam)
+            for f in (lo,(lo+hi)//2,hi):
+                seek(f,115)
+                if S.GetCurrentCamera().GetID()!=cam.GetID():raise RuntimeError("Off-camera review blocked")
+                file=folder/(str(f)+".png")
+                if file.exists():raise RuntimeError("Existing image must not be reused")
+                G.RenderImage(str(file))
+                if not file.is_file() or file.stat().st_size<100:raise RuntimeError("Missing opening still")
+                captures.append({"frame":f,"path":str(file)})
+            seek((lo+hi)//2)
+            return {"status":"opening_camera_headroom_adjusted","project":str(target),"shot":sh["id"],
+                    "keys":keys,"head_samples":heads,"images":captures,"cuts":cs,"qa_pass":False}
+        if req.get("mode")=="widen_verified_camera":
+            import story_command_bridge as bridge
+            from PySide2 import QtCore as C, QtWidgets as W
+            target=_exact_part(root,spec,R,window)
+            G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+            if G.IsPlaying() or W.QApplication.instance().activeModalWidget():raise RuntimeError("Scene busy")
+            shot,=[x for x in spec["shots"] if x["id"]==req["shot"]]
+            cam,=[c for c in S.GetCameras() if c.GetName()==shot["id"]]
+            ctrl=cam.GetControl("Transform")
+            a,b=shot["frames"]
+            keys=req["anchors"]
+            if [k["frame"] for k in keys]!=[a,b]:raise RuntimeError("Expected exact verified camera range")
+            for k in keys:
+                time=T(k["frame"]);tr=R.RTransform();ctrl.GetValue(time,tr);p0,q0=bridge.trans_values(tr)
+                if math.dist(p0,k["position_cm"])>.08 or abs(sum(x*y for x,y in zip(q0,k["rotation_xyzw"])))<.999:
+                    raise RuntimeError("Camera is being adjusted elsewhere; no edits")
+            after=bridge.set_camera_keys(R,cam,[{"frame":a,"focal_mm":28.5},{"frame":b,"focal_mm":30.0}],fps)
+            S.SetCurrentCamera(cam)
+            folder=Path(os.environ["TEMP"])/"DamTapPet-C02-Clear-Reframe-Final"
+            folder.mkdir(exist_ok=True);images=[]
+            def seek(f):
+                G.SetTime(T(f));G.ForceViewportUpdate()
+                event=C.QEventLoop();C.QTimer.singleShot(95,event.quit);event.exec_(C.QEventLoop.ExcludeUserInputEvents)
+            for f in (a,a+22,(a+b)//2,b-14,b):
+                seek(f)
+                if S.GetCurrentCamera().GetID()!=cam.GetID():raise RuntimeError("Unexpected active camera")
+                file=folder/(str(f)+".png")
+                if not file.exists():G.RenderImage(str(file))
+                if file.is_file() and file.stat().st_size>100:images.append(str(file))
+            seek((a+b)//2)
+            return {"status":"wider_clear_camera_review","shot":shot["id"],"project":str(target),"keys":after,"images":images,"qa_pass":False}
+        return _reframe_travel_camera(root,spec,R,window,req)
     target=_exact_part(root,spec,R,window)
     G,S=R.RGlobal,R.RScene
     fps=G.GetFps();T=fps.IndexedFrameTime
@@ -1845,6 +3260,62 @@ def _align_repaired_pose_bones(root,spec,R,window,q):
         rollback();raise
 
 
+def _copy_actor_for_location(root,spec,R,window,plan):
+    """2026-12-18 ครู: an actor that shows up at another location is a second copy (ยายน้อย_02), never the first one moved across the cut.
+    Loads the cast avatar file once more, names it, places it, and swaps visibility at the cut. Nothing is deleted."""
+    target=_exact_part(root,spec,R,window)
+    if set(plan)-{"source","name","shot","until_shot"} or not {"source","name","shot"}<=set(plan):raise ValueError("actor_copy needs source, name, shot[, until_shot]")
+    src_name,name=plan["source"],plan["name"]
+    if not re.fullmatch(re.escape(src_name)+r"_0[2-9]",name):raise ValueError("Copy name must be source + _02.._09")
+    shots={x["id"]:x for x in spec["shots"]}
+    first=shots[plan["shot"]];lo=int(first["frames"][0]);hi=int(shots[plan.get("until_shot",plan["shot"])]["frames"][1])
+    if hi<lo:raise ValueError("until_shot before shot")
+    stage=spec.get("native_stage") or {}
+    place=(stage.get("shot_placements",{}).get(plan["shot"]) or stage.get("location_placements",{}).get(first.get("scene")) or {}).get(src_name)
+    if not place:raise ValueError("No planned placement for source in that shot's location")
+    paths=json.loads((root/"paths.local.json").read_text(encoding="utf-8-sig"))
+    raw=(spec.get("cast_delivery_sources") or {}).get(src_name) or (spec.get("cast",{}).get(src_name) or {}).get("avatar")
+    if not isinstance(raw,str) or not raw.startswith("{DRIVE}/"):raise ValueError("Source avatar file unknown")
+    path=Path(paths["DRIVE"])/raw[len("{DRIVE}/"):]
+    if not path.is_file():raise RuntimeError("Source avatar file missing: "+str(path))
+    G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+    if G.IsPlaying():raise RuntimeError("Stop playback first")
+    last=int(spec["shots"][-1]["frames"][1])
+    avatars=lambda:list(S.GetAvatars())
+    src=[a for a in avatars() if a.GetName()==src_name]
+    if len(src)!=1:raise RuntimeError("Exactly one source actor required")
+    src=src[0]
+    have=[a for a in avatars() if a.GetName()==name]
+    if len(have)>1:raise RuntimeError("Copy name not unique")
+    loaded=False
+    if have:copy=have[0]
+    else:
+        before={str(a.GetID()) for a in avatars()}
+        S.ClearSelectObjects()
+        R.RFileIO.LoadFile(str(path))
+        new=[a for a in avatars() if str(a.GetID()) not in before]
+        if len(new)!=1:raise RuntimeError("Avatar copy import did not add exactly one actor; inspect before retry")
+        copy=new[0];copy.SetName(name);loaded=True
+        if copy.GetName()!=name:raise RuntimeError("Copy rename readback differs")
+    ctl=copy.GetControl("Transform")
+    val=R.RTransform();ctl.GetValue(T(lo),val)
+    x,y,z=place["position_cm"];val.T().x,val.T().y,val.T().z=x,y,z
+    ang=math.radians(place["yaw_deg"])/2;val.R().x,val.R().y,val.R().z,val.R().w=0,0,math.sin(ang),math.cos(ang)
+    for f in sorted({0,lo,hi}):ctl.SetValue(T(f),val)
+    copy.SetVisible(T(0),False);copy.SetVisible(T(lo),True)
+    if hi<last:copy.SetVisible(T(hi+1),False)
+    src.SetVisible(T(lo),False)
+    G.ForceViewportUpdate()
+    chk=lambda a,f:bool(a.IsVisible(T(f)))
+    vis={"copy":{str(f):chk(copy,f) for f in (0,max(0,lo-1),lo,hi,min(last,hi+1))},"source":{str(f):chk(src,f) for f in (max(0,lo-1),lo,hi)}}
+    if vis["copy"][str(lo)] is not True or vis["source"][str(lo)] is not False or vis["copy"][str(max(0,lo-1))] is not False:
+        raise RuntimeError("Visibility swap readback differs: "+json.dumps(vis))
+    r=R.RTransform();ctl.GetValue(T((lo+hi)//2),r)
+    return {"status":"actor_copied","project":str(target),"source":src_name,"copy":name,"object_id":str(copy.GetID()),
+            "loaded":loaded,"frames":[lo,hi],"position_cm":[float(r.T().x),float(r.T().y),float(r.T().z)],
+            "visibility":vis,"qa_pass":False,"verified":False}
+
+
 def sync_actor_location_native(root,spec,R,window):
     """Place actors missing from a shot's planned location at shot start while preserving earlier shots and seated Z."""
     align=(spec.get("native_stage") or {}).get("align_repaired_pose_bones")
@@ -1853,6 +3324,8 @@ def sync_actor_location_native(root,spec,R,window):
     if stand is not None:return _restore_native_standing_pose(root,spec,R,window,stand)
     arms=(spec.get("native_stage") or {}).get("match_archived_rest_arms")
     if arms is not None:return _match_archived_rest_arms(root,spec,R,window,arms)
+    copy_plan=(spec.get("native_stage") or {}).get("actor_copy")
+    if copy_plan is not None:return _copy_actor_for_location(root,spec,R,window,copy_plan)
     variant=(spec.get("native_stage") or {}).get("visible_wardrobe_variant")
     if variant is not None:return _stage_imported_wardrobe_variant(root,spec,R,window,variant)
     target=_exact_part(root,spec,R,window)
@@ -1886,7 +3359,18 @@ def sync_actor_location_native(root,spec,R,window):
         pos=place["position_cm"];yaw=place["yaw_deg"]
         cur_xyz=[float(cur.T().x),float(cur.T().y),float(cur.T().z)]
         cc_transferred=bool(spec.get("_workspace_segment") and len(spec["shots"])==1 and stage.get("initial_native_cc_handoff")==name)
-        if not cc_transferred and math.hypot(cur_xyz[0]-pos[0],cur_xyz[1]-pos[1])<=5.0:
+        if scoped and place.get("hold") is True:
+            # keep the actor exactly where it is at shot start for the whole shot (no slide toward a later location key)
+            end=int(sh["frames"][1])
+            following=R.RTransform();ctl.GetValue(T(end+1),following);ctl.SetValue(T(end+1),following)
+            ctl.SetValue(T(frame),cur);ctl.SetValue(T(end),cur)
+            chk=R.RTransform();ctl.GetValue(T((frame+end)//2),chk)
+            mid=[float(chk.T().x),float(chk.T().y),float(chk.T().z)]
+            if math.dist(mid,cur_xyz)>.5:raise RuntimeError("Hold did not stay put: "+name)
+            updated.append({"actor":name,"held_cm":cur_xyz,"frames":[frame,end],"mid_cm":mid,
+                            "yaw_deg":round(math.degrees(2*math.atan2(float(cur.R().z),float(cur.R().w))),2)})
+            continue
+        if not cc_transferred and math.hypot(cur_xyz[0]-pos[0],cur_xyz[1]-pos[1])<=5.0 and (not scoped or abs(cur_xyz[2]-pos[2])<=2.0) and abs((math.degrees(2*math.atan2(float(cur.R().z),float(cur.R().w)))-yaw+180)%360-180)<=3.0:
             preserved.append({"actor":name,"position_cm":cur_xyz})
             continue
         end=int(sh["frames"][1])
@@ -1928,8 +3412,16 @@ def static_prop_spec(root,spec):
     """Validate one explicit same-story static prop and its storyboard scope."""
     plan=spec.get("native_static_prop")
     keys={"asset","sha256","name","location","shot","center_xy_cm","bottom_cm","dimensions_cm","seated_actor","actor_expected_cm"}
-    if not isinstance(plan,dict) or set(plan) not in (keys,keys|{"existing_object_id"}):
+    if not isinstance(plan,dict) or not keys<=set(plan)<=keys|{"existing_object_id","preserve_actor_root","independent_set","hide_prior"}:
         raise ValueError("Explicit static prop placement plan required")
+    if "independent_set" in plan and (plan["independent_set"] is not True or
+            plan.get("preserve_actor_root") is not True or "existing_object_id" in plan):
+        raise ValueError("Independent scenery requires a new prop and immutable actor root")
+    if "hide_prior" in plan and (plan.get("independent_set") is not True or not isinstance(plan["hide_prior"],str)
+            or not plan["hide_prior"].startswith("T") or plan["hide_prior"]==plan.get("name")):
+        raise ValueError("hide_prior supersedes one named earlier scenery prop of an independent set")
+    if "preserve_actor_root" in plan and type(plan["preserve_actor_root"]) is not bool:
+        raise ValueError("preserve_actor_root must be boolean")
     if "existing_object_id" in plan and not re.fullmatch(r"[0-9]+",str(plan["existing_object_id"])):
         raise ValueError("Exact existing prop identity required")
     shots=[q for q in spec["shots"] if q["id"]==plan["shot"]]
@@ -1957,9 +3449,274 @@ def static_prop_spec(root,spec):
     return plan,path,shots[0]
 
 
+
+def prepare_existing_static_prop_pbr(root, spec, R, target):
+    """Stage only texture slots on an existing exact planned static prop; never overwrite a map."""
+    import hashlib
+    packet = spec["native_existing_static_prop_pbr"]
+    plan=spec.get("native_static_prop") or {}
+    shot=spec.get("_static_prop_shot")
+    matches=[q for q in spec.get("shots",[]) if q["id"]==shot]
+    if (set(packet)!={"name","object_id","mesh","materials","maps","dry_run"} or
+        type(packet["dry_run"]) is not bool or spec.get("_workspace_segment") or
+        plan.get("name")!=packet["name"] or plan.get("shot")!=shot or len(matches)!=1 or
+        matches[0].get("scene")!=plan.get("location") or not plan.get("preserve_actor_root")):
+        raise ValueError("Exact canonical existing static prop preparation only")
+    objects=[a for a in R.RScene.GetProps() if a.GetName()==packet["name"] and str(a.GetID())==packet["object_id"]]
+    if len(objects)!=1: raise ValueError("Existing prop name and live ID do not match")
+    prop=objects[0]; mc=prop.GetMaterialComponent(); mesh=packet["mesh"]
+    mats=packet["materials"]
+    if (mc is None or list(prop.GetMeshNames()).count(mesh)!=1 or type(mats) is not list or not 1<=len(mats)<=8 or
+        any(type(m) is not str or not m for m in mats) or len(set(mats))!=len(mats) or
+        not set(mats)<=set(mc.GetMaterialNames(mesh))):
+        raise ValueError("Existing prop, mesh, or material names differ")
+    if not all(callable(getattr(mc,k,None)) for k in ("HasImage","LoadImageToTexture","RemoveMaterialTexture")):
+        raise RuntimeError("Required native material inspection/apply/rollback methods unavailable")
+    if callable(getattr(mc,"IsUnique",None)):
+        if not all(mc.IsUnique(mesh,m) for m in mats):
+            raise RuntimeError("Material may be shared; existing materials were not changed")
+    else:
+        for obj in list(R.RScene.GetProps())+list(R.RScene.GetAvatars()):
+            if not callable(getattr(obj,"GetMaterialComponent",None)) or not callable(getattr(obj,"GetMeshNames",None)): continue
+            other=obj.GetMaterialComponent()
+            if other is None: continue
+            for mn in obj.GetMeshNames():
+                if str(obj.GetID())==packet["object_id"] and mn==mesh:continue
+                if set(mats)&set(other.GetMaterialNames(mn)):
+                    raise RuntimeError("Same material name exists outside the exact prop mesh; no changes applied")
+    # Resolve every input before applying any map. Missing enums and already assigned
+    # channels are a blocker, not a reason to overwrite user work.
+    allowed={"Diffuse","Normal","Roughness"}
+    maps=packet["maps"]
+    if type(maps) is not dict or "Diffuse" not in maps or not set(maps)<=allowed:
+        raise ValueError("Explicit Diffuse, optional Normal/Roughness only")
+    base=(root/"deliverables"/spec["story"]).resolve(); jobs=[]
+    for kind,entry in maps.items():
+        if set(entry)!={"asset","sha256"}: raise ValueError("Expected exact texture path and hash")
+        p=(root/entry["asset"]).resolve()
+        if base not in p.parents or p.suffix.lower() not in (".jpg",".png") or not p.is_file():
+            raise ValueError("Only local same-story PNG/JPG maps may be used")
+        if not 1000<=p.stat().st_size<=20_000_000 or hashlib.sha256(p.read_bytes()).hexdigest()!=entry["sha256"]:
+            raise ValueError("Texture bytes or hash differ")
+        enum=getattr(R,"EMaterialTextureChannel_"+kind,None)
+        if enum is None: raise RuntimeError("iClone does not expose "+kind+" through its texture API")
+        for mat in mats:
+            if mc.HasImage(mesh,mat,enum):
+                raise RuntimeError("Preserving existing texture: "+mat+" / "+kind)
+            jobs.append((mat,kind,enum,p,entry["sha256"]))
+    rows=[{"material":m,"map":k,"sha256":h} for m,k,e,p,h in jobs]
+    result={"status":"static_prop_pbr_preflight","project":str(target),"object_id":packet["object_id"],
+            "name":packet["name"],"mesh":mesh,"maps":rows,"qa_pass":False,"verified":False,"scene_changed":False}
+    if packet["dry_run"]: return result
+    attempted=[]
+    try:
+        for mat,kind,enum,p,h in jobs:
+            attempted.append((mat,enum))
+            status=mc.LoadImageToTexture(mesh,mat,enum,str(p))
+            if not mc.HasImage(mesh,mat,enum):
+                raise RuntimeError("Native map load failed: "+mat+" / "+kind+" / "+str(status))
+        prop.Update();R.RGlobal.ForceViewportUpdate()
+    except Exception:
+        failures=[]
+        for mat,enum in reversed(attempted):
+            try:
+                if mc.HasImage(mesh,mat,enum):mc.RemoveMaterialTexture(mesh,mat,enum)
+                if mc.HasImage(mesh,mat,enum):failures.append(mat)
+            except Exception:failures.append(mat)
+        prop.Update();R.RGlobal.ForceViewportUpdate()
+        if failures:raise RuntimeError("Texture rollback incomplete; inspect current scene before retry: "+str(failures))
+        raise
+    result.update(status="static_prop_pbr_applied",scene_changed=True)
+    return result
+
+
+
+def _shot_visibility(spec,R,target):
+    """Show/hide exactly named actors or props for one shot, or for the whole part. Visibility keys only;
+    nothing is deleted. With "list_near_cm":[x,y,z,r] it only lists objects near a point (no change)."""
+    q=spec["native_shot_visibility"]
+    if not isinstance(q,dict) or not set(q)<={"shot","hide","list_near_cm","select","accessories_of","show_accessory","accessory_visible","import_prop"} or "shot" not in q:raise ValueError("Exact visibility plan required")
+    sh=[x for x in spec["shots"] if x["id"]==q["shot"]]
+    if len(sh)!=1 or spec.get("_static_prop_shot")!=q["shot"]:raise ValueError("Exact storyboard shot required")
+    lo,hi=sh[0]["frames"];last=spec["shots"][-1]["frames"][1]
+    G,S=R.RGlobal,R.RScene;T=G.GetFps().IndexedFrameTime
+    objs=[("avatar",o) for o in S.GetAvatars()]+[("prop",o) for o in S.GetProps()]
+    def box(o):
+        a,b,c=R.RVector3(),R.RVector3(),R.RVector3();o.GetBounds(a,b,c);return [float(c.x),float(c.y),float(c.z)],[float(a.x),float(a.y),float(a.z)]
+    if "list_near_cm" in q:
+        x,y,z,r=q["list_near_cm"];rows=[]
+        for k,o in objs:
+            l,h=box(o);cx,cy,cz=[(u+v)/2 for u,v in zip(l,h)]
+            if math.dist([cx,cy,cz],[x,y,z])<=r:
+                rows.append({"kind":k,"name":o.GetName(),"object_id":str(o.GetID()),"center_cm":[round(cx),round(cy),round(cz)],"size_cm":[round(v-u) for u,v in zip(l,h)],"visible_at_shot":bool(o.IsVisible(T(lo)))})
+        return {"status":"visibility_listed","project":str(target),"shot":q["shot"],"objects":sorted(rows,key=lambda r:r["name"]),"qa_pass":False}
+    if "import_prop" in q:
+        # plain prop import (like File > Import), placed at the actor's right hand mid-shot, visible, selected; no animation keys
+        ip=q["import_prop"]
+        if set(ip)!={"asset","name","near_actor"}:raise ValueError("import_prop needs asset, name, near_actor")
+        path=(Path(__file__).resolve().parents[2]/ip["asset"]).resolve()
+        if not path.is_file() or path.suffix.lower()!=".fbx":raise ValueError("FBX asset required")
+        from PySide2 import QtWidgets
+        app=QtWidgets.QApplication.instance()
+        av=[o for k,o in objs if k=="avatar" and o.GetName()==ip["near_actor"]]
+        if len(av)!=1:raise RuntimeError("Exactly one actor required")
+        mid=(lo+hi)//2;G.SetTime(T(mid));av[0].Update();app.processEvents();G.ForceViewportUpdate()
+        hw=[b for b in av[0].GetSkeletonComponent().GetSkinBones() if b.GetName()=="CC_Base_R_Hand"][0].WorldTransform()
+        hv=hw.T();hxyz=[float(hv.x),float(hv.y),float(hv.z)]
+        class _H:pass
+        hand=_H();hand.x,hand.y,hand.z=hxyz
+        have=[o for o in S.GetProps() if o.GetName()==ip["name"]]
+        if len(have)>1:raise RuntimeError("Name not unique: "+ip["name"])
+        if have:pr=have[0]
+        else:
+            ids={str(o.GetID()) for o in S.GetProps()};S.ClearSelectObjects()
+            st=R.RFileIO.LoadFbxFile(str(path),R.EImportFbxOption_Prop,"","",True)
+            new=[o for o in S.GetProps() if str(o.GetID()) not in ids]
+            if len(new)!=1:raise RuntimeError("Import identity unconfirmed: "+str(st))
+            pr=new[0];pr.SetName(ip["name"])
+        if abs(float(hand.x))+abs(float(hand.y))+abs(float(hand.z))<1:raise RuntimeError("Hand position not read")
+        ctl=pr.GetControl("Transform");tr=R.RTransform();ctl.GetValue(T(0),tr)
+        tr.T().x,tr.T().y,tr.T().z=float(hand.x),float(hand.y),float(hand.z);ctl.SetValue(T(0),tr)
+        pr.SetVisible(T(0),True);S.ClearSelectObjects();S.SelectObject(pr);G.ForceViewportUpdate()
+        l,h=box(pr)
+        return {"status":"prop_imported","project":str(target),"name":pr.GetName(),"object_id":str(pr.GetID()),"frame":mid,
+                "hand_cm":[round(float(hand.x)),round(float(hand.y)),round(float(hand.z))],"center_cm":[round((u+v)/2) for u,v in zip(l,h)],
+                "size_cm":[round(v-u) for u,v in zip(l,h)],"visible":{str(f):bool(pr.IsVisible(T(f))) for f in (0,lo,mid,hi,last)},
+                "selected":[o.GetName() for o in S.GetSelectedObjects()],"qa_pass":False}
+    if "accessories_of" in q:
+        # read-only: what is attached to one actor (accessories and linked children) and where it is mid-shot
+        av=[o for k,o in objs if k=="avatar" and o.GetName()==q["accessories_of"]]
+        if len(av)!=1:raise RuntimeError("Exactly one actor required")
+        G.SetTime(T((lo+hi)//2));av[0].Update();rows=[]
+        for o in list(av[0].GetAccessories() if hasattr(av[0],"GetAccessories") else [])+list(av[0].GetChildren() if hasattr(av[0],"GetChildren") else []):
+            try:l,h=box(o)
+            except Exception:l=h=[0,0,0]
+            rows.append({"name":o.GetName(),"object_id":str(o.GetID()),"type":type(o).__name__,"center_cm":[round((u+v)/2) for u,v in zip(l,h)],"size_cm":[round(v-u) for u,v in zip(l,h)],"visible":bool(o.IsVisible(T((lo+hi)//2))) if hasattr(o,"IsVisible") else None})
+        if q.get("show_accessory"):
+            acc=[o for o in av[0].GetAccessories() if o.GetName()==q["show_accessory"]]
+            if len(acc)!=1:raise RuntimeError("Exactly one accessory with that name required")
+            a=acc[0];a.SetVisible(T(lo),q.get("accessory_visible",True) is not False)
+            if hi<last:a.SetVisible(T(hi+1),False)
+            S.ClearSelectObjects();S.SelectObject(a);G.ForceViewportUpdate()
+            al,ah=box(a)
+            return {"status":"accessory_shown","project":str(target),"actor":q["accessories_of"],"accessory":a.GetName(),"object_id":str(a.GetID()),
+                    "visible":{str(f):bool(a.IsVisible(T(f))) for f in (lo,(lo+hi)//2,hi,min(last,hi+1))},
+                    "center_cm":[round((u+v)/2) for u,v in zip(al,ah)],"selected":[o.GetName() for o in S.GetSelectedObjects()],"frame":(lo+hi)//2,"qa_pass":False}
+        l,h=box(av[0])
+        return {"status":"accessories_listed","project":str(target),"actor":q["accessories_of"],"frame":(lo+hi)//2,"actor_box":[l,h],"attached":rows,"qa_pass":False}
+    if "select" in q:
+        # select one named object and park the timeline mid-shot so ครู can open it (selection only, no edit)
+        found=[o for k,o in objs if o.GetName()==q["select"]]
+        if len(found)!=1:raise RuntimeError("Exactly one object named "+str(q["select"])+" required, found "+str(len(found)))
+        G.SetTime(T((lo+hi)//2));S.ClearSelectObjects();S.SelectObject(found[0]);G.ForceViewportUpdate()
+        return {"status":"object_selected","project":str(target),"shot":q["shot"],"name":found[0].GetName(),"object_id":str(found[0].GetID()),
+                "frame":(lo+hi)//2,"selected":[o.GetName() for o in S.GetSelectedObjects()],"qa_pass":False}
+    hide=q.get("hide")
+    if not isinstance(hide,list) or not 1<=len(hide)<=12:raise ValueError("Explicit hide list required")
+    done=[]
+    for item in hide:
+        if not isinstance(item,dict) or set(item)!={"name","scope"} or item["scope"] not in ("shot","part"):raise ValueError("Each hide needs name and scope shot|part")
+        found=[o for k,o in objs if o.GetName()==item["name"]]
+        if len(found)!=1:raise RuntimeError("Exactly one object named "+str(item["name"])+" required, found "+str(len(found)))
+        o=found[0]
+        if item["scope"]=="part":
+            o.SetVisible(T(0),False);check=[0,lo,hi,last]
+            ok=not any(o.IsVisible(T(f)) for f in check)
+        else:
+            after=hi+1<=last and o.IsVisible(T(hi+1))
+            o.SetVisible(T(lo),False)
+            if hi+1<=last:o.SetVisible(T(hi+1),True if after else bool(o.IsVisible(T(hi+1))))
+            ok=not o.IsVisible(T(lo)) and not o.IsVisible(T(hi)) and (hi+1>last or o.IsVisible(T(hi+1))==after)
+        o.Update()
+        if not ok:raise RuntimeError("Visibility readback failed for "+item["name"])
+        done.append({"name":item["name"],"object_id":str(o.GetID()),"scope":item["scope"],"frames":[0,last] if item["scope"]=="part" else [lo,hi]})
+    G.ForceViewportUpdate()
+    return {"status":"visibility_set","project":str(target),"shot":q["shot"],"hidden":done,"qa_pass":False,"verified":False}
+
+
+def _shot_hand_prop(root,spec,R,target):
+    """One same-story FBX held in one hand for one storyboard shot of the open part.
+    The prop is posed once at the anchor frame (grip on the palm, spout along the actor's facing,
+    tilted to pour), then baked as world keys that follow the hand bone; visible only inside the shot."""
+    q=spec["native_hand_prop"]
+    keys={"shot","asset","sha256","name","actor","bone","length_cm","anchor","grip_offset_cm","yaw_offset_deg","tilt_deg","step"}
+    if not isinstance(q,dict) or set(q)!=keys:raise ValueError("Exact hand-prop plan required")
+    sh=[x for x in spec["shots"] if x["id"]==q["shot"]]
+    if len(sh)!=1 or spec.get("_static_prop_shot")!=q["shot"]:raise ValueError("Exact storyboard shot required")
+    lo,hi=sh[0]["frames"]
+    if q["actor"] not in {a["actor"] for a in sh[0]["acting"]}:raise ValueError("Hand-prop actor must act in the shot")
+    if q["bone"] not in ("CC_Base_L_Hand","CC_Base_R_Hand"):raise ValueError("Hand bone required")
+    if not isinstance(q["name"],str) or not q["name"].startswith(q["shot"]+"_"):raise ValueError("Prop name must start with the shot id")
+    if type(q["anchor"]) is not int or not lo<=q["anchor"]<=hi or type(q["step"]) is not int or not 1<=q["step"]<=6:
+        raise ValueError("Bounded anchor and key step required")
+    nums=[q["length_cm"],q["yaw_offset_deg"],q["tilt_deg"],*q["grip_offset_cm"]]
+    if len(q["grip_offset_cm"])!=3 or any(type(x) not in (int,float) or not math.isfinite(x) for x in nums):raise ValueError("Invalid numbers")
+    if not 5<=q["length_cm"]<=150 or max(abs(x) for x in q["grip_offset_cm"])>30 or abs(q["tilt_deg"])>90 or abs(q["yaw_offset_deg"])>180:
+        raise ValueError("Out-of-bounds hand prop")
+    folder=(root/"deliverables"/spec["story"]).resolve();path=(root/q["asset"]).resolve()
+    if folder not in path.parents or path.suffix.lower()!=".fbx" or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=q["sha256"]:
+        raise ValueError("Same-story FBX with exact hash required")
+    from PySide2 import QtWidgets
+    G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime;old=G.GetTime();app=QtWidgets.QApplication.instance()
+    actor,=[a for a in S.GetAvatars() if a.GetName()==q["actor"]]
+    bones={b.GetName():b for b in actor.GetSkeletonComponent().GetSkinBones()}
+    hand=bones[q["bone"]];side=q["bone"][8]
+    mids=[bones[n] for n in ("CC_Base_%s_Mid1"%side,"CC_Base_%s_Index1"%side,"CC_Base_%s_Ring1"%side) if n in bones]
+    if len(mids)!=3:raise RuntimeError("Palm landmarks unavailable")
+    def seek(f):G.SetTime(T(f));actor.Update();app.processEvents();G.ForceViewportUpdate()
+    def size(o):
+        a,b,c=R.RVector3(),R.RVector3(),R.RVector3();o.GetBounds(a,b,c);return [float(a.x-c.x),float(a.y-c.y),float(a.z-c.z)]
+    props=[p for p in S.GetProps() if p.GetName()==q["name"]]
+    if len(props)>1:raise RuntimeError("Duplicate hand prop")
+    reused=bool(props)
+    try:
+        seek(q["anchor"])
+        if props:prop=props[0]
+        else:
+            ids={str(p.GetID()) for p in S.GetProps()};S.ClearSelectObjects()
+            status=R.RFileIO.LoadFbxFile(str(path),R.EImportFbxOption_Prop,"","",True);app.processEvents()
+            new=[p for p in S.GetProps() if str(p.GetID()) not in ids]
+            if len(new)!=1:raise RuntimeError("Hand prop import identity unconfirmed: "+str(status))
+            prop=new[0];prop.SetName(q["name"])
+        ctrl=prop.GetControl("Transform")
+        if ctrl is None or prop.GetLinkedObject(T(lo)) is not None:raise RuntimeError("Hand prop must be unlinked with a Transform")
+        # pose at the anchor: identity rotation first to read the model's own length
+        tr=R.RTransform();ctrl.GetValue(T(q["anchor"]),tr)
+        tr.R().x,tr.R().y,tr.R().z,tr.R().w=0.,0.,0.,1.
+        ctrl.SetValue(T(q["anchor"]),tr);prop.Update();G.ForceViewportUpdate()
+        base=float(tr.S().x);ratio=q["length_cm"]/max(size(prop))
+        if not .005<ratio*base<150:raise RuntimeError("Unsupported hand prop scale")
+        for ax in "xyz":setattr(tr.S(),ax,base*ratio)
+        ar=actor.WorldTransform().R();yaw=2*math.atan2(float(ar.z),float(ar.w))+math.radians(q["yaw_offset_deg"])
+        tilt=math.radians(q["tilt_deg"])
+        qz=(0.,0.,math.sin(yaw/2),math.cos(yaw/2));qx=(math.sin(tilt/2),0.,0.,math.cos(tilt/2))
+        x1,y1,z1,w1=qz;x2,y2,z2,w2=qx
+        tr.R().x=w1*x2+x1*w2+y1*z2-z1*y2;tr.R().y=w1*y2-x1*z2+y1*w2+z1*x2;tr.R().z=w1*z2+x1*y2-y1*x2+z1*w2;tr.R().w=w1*w2-x1*x2-y1*y2-z1*z2
+        palm=[sum(float(getattr(b.WorldTransform().T(),a)) for b in [hand,*mids])/4 for a in "xyz"]
+        tr.T().x,tr.T().y,tr.T().z=[p+o for p,o in zip(palm,q["grip_offset_cm"])]
+        ctrl.SetValue(T(q["anchor"]),tr);prop.Update();G.ForceViewportUpdate()
+        relative=prop.WorldTransform().Matrix()*hand.WorldTransform().Matrix().Inverse()
+        frames=sorted({*range(lo,hi+1,q["step"]),hi})
+        for f in frames:
+            seek(f);w=R.RTransform();w.From(relative*hand.WorldTransform().Matrix())
+            ctrl.SetValue(T(f),w)
+        prop.SetVisible(T(0),False);prop.SetVisible(T(lo),True);prop.SetVisible(T(hi+1),False);prop.Update()
+        vis={f:bool(prop.IsVisible(T(f))) for f in (max(0,lo-1),lo,hi,hi+1)}
+        if vis!={max(0,lo-1):False,lo:True,hi:True,hi+1:False}:raise RuntimeError("Hand prop visibility readback: "+str(vis))
+        drift=[]
+        for f in (lo,(lo+hi)//2,hi):
+            seek(f);drift.append(round(math.dist([float(getattr(prop.WorldTransform().T(),a)) for a in "xyz"],[float(getattr(hand.WorldTransform().T(),a)) for a in "xyz"]),2))
+        return {"status":"hand_prop_baked","project":str(target),"prop":q["name"],"object_id":str(prop.GetID()),"keys":len(frames),"frames":[lo,hi],
+                "dimensions_cm":[round(x,1) for x in size(prop)],"prop_to_wrist_cm":drift,"reused_prop":reused,"visibility":vis,"qa_pass":False,"verified":False}
+    finally:
+        G.SetTime(old);G.ForceViewportUpdate()
+
+
 def prepare_static_prop_native(root,spec,R,window):
     """Reuse the existing native FBX-prop path, with bounded staging and readback."""
     target=_exact_part(root,spec,R,window)
+    if spec.get("native_existing_static_prop_pbr"):
+        return prepare_existing_static_prop_pbr(root,spec,R,target)
     if spec.get("native_tabletop_set"):
         import importlib.util
         src=Path(__file__).with_name("native_tabletop_set.py")
@@ -1996,6 +3753,10 @@ def prepare_static_prop_native(root,spec,R,window):
         if not mc.HasImage(mesh,mat,R.EMaterialTextureChannel_Diffuse):
             raise RuntimeError("Diffuse texture readback failed: "+str(status))
         return {"status":"isolated_diffuse_applied","project":str(target),"name":plan["prop"],"mesh":mesh,"material":mat,"sha256":plan["sha256"],"qa_pass":False}
+    if spec.get("native_shot_visibility"):
+        return _shot_visibility(spec,R,target)
+    if spec.get("native_hand_prop"):
+        return _shot_hand_prop(root,spec,R,target)
     if spec.get("native_isolated_setpiece"):
         return _stage_isolated_setpiece(root,spec,R,target)
     plan,path,shot=static_prop_spec(root,spec)
@@ -2008,7 +3769,8 @@ def prepare_static_prop_native(root,spec,R,window):
     if ctrl is None:raise RuntimeError("Seat actor Transform unavailable")
     start=shot["frames"][0];last=spec["shots"][-1]["frames"][1]
     if start<0 or last<=start:raise ValueError("Invalid location scope")
-    if any(q["scene"]!=plan["location"] and any(a["actor"]==plan["seated_actor"] for a in q["acting"]) for q in spec["shots"] if q["frames"][0]>=start):
+    independent=plan.get("independent_set",False)
+    if not independent and any(q["scene"]!=plan["location"] and any(a["actor"]==plan["seated_actor"] for a in q["acting"]) for q in spec["shots"] if q["frames"][0]>=start):
         raise ValueError("Platform actor cannot be raised across another location")
     old_time=G.GetTime()
     def seek(f):
@@ -2023,9 +3785,26 @@ def prepare_static_prop_native(root,spec,R,window):
     dims=plan["dimensions_cm"];center=plan["center_xy_cm"];bottom=plan["bottom_cm"];expected=plan["actor_expected_cm"]
     before={};raised=False
     try:
-        for f in sorted({max(0,start-1),start,(start+last)//2,last}):
+        anchor_frames={max(0,start-1),start,(start+last)//2,last}
+        verify_frames=set(anchor_frames)
+        if independent:
+            end=shot["frames"][1]
+            anchor_frames={start,(start+end)//2,end}
+            verify_frames.update(anchor_frames)
+            verify_frames.update(f for q in spec["shots"] for f in q["frames"])
+        for f in sorted(verify_frames):
             seek(f);before[f]=xyz(actor.WorldTransform().T())
         existing={str(p.GetID()) for p in S.GetProps()}
+        prior=None
+        if plan.get("hide_prior"):
+            # Supersede earlier scenery by visibility only; nothing is deleted.
+            priors=[p for p in S.GetProps() if p.GetName()==plan["hide_prior"]]
+            if len(priors)!=1:raise RuntimeError("Exactly one prior scenery prop required")
+            prior=priors[0]
+            if not prior.IsVisible(T(0)):raise RuntimeError("Prior scenery already hidden; inspect before replacing")
+            plo,phi=bounds(prior)
+            if math.dist([(plo[0]+phi[0])/2,(plo[1]+phi[1])/2],center)>300:
+                raise RuntimeError("Prior scenery is not where the replacement goes")
         props=[p for p in S.GetProps() if p.GetName()==plan["name"]]
         resume=plan.get("existing_object_id")
         if resume:
@@ -2038,8 +3817,10 @@ def prepare_static_prop_native(root,spec,R,window):
             prop=props[0]
             seek(0)
         else:
-            if any(math.dist(pos,expected)>.3 for pos in before.values()):
-                raise RuntimeError("Seat actor staging differs; inspect before editing")
+            if any(math.dist(before[f],expected)>.3 for f in anchor_frames) and not (plan.get("independent_set") is True and plan.get("preserve_actor_root") is True
+                    and all(abs(before[f][2]-expected[2])<=2 and math.dist(before[f][:2],center)<=min(dims[:2])/2 for f in anchor_frames)):
+                # an independent set that keeps the actor root only needs the actor on its floor and inside its footprint
+                raise RuntimeError("Seat actor staging differs; inspect before editing: "+json.dumps({str(f):[round(v,1) for v in before[f]] for f in sorted(anchor_frames)}))
             if props:raise RuntimeError("Named static prop already exists; inspect before retry")
             seek(0);S.ClearSelectObjects()
             status=R.RFileIO.LoadFbxFile(str(path),R.EImportFbxOption_Prop,"","",True)
@@ -2067,6 +3848,22 @@ def prepare_static_prop_native(root,spec,R,window):
             raise RuntimeError("Platform placement readback differs")
         if not existing<={str(p.GetID()) for p in S.GetProps()}:
             raise RuntimeError("Existing props missing after import")
+        hidden={}
+        if prior is not None:
+            prior.SetVisible(T(0),False);prior.Update();G.ForceViewportUpdate()
+            if any(prior.IsVisible(T(f)) or not prop.IsVisible(T(f)) for f in (0,start,last)):
+                raise RuntimeError("Prior scenery visibility readback failed")
+            hidden={"hidden_previous":{"name":prior.GetName(),"object_id":str(prior.GetID())}}
+        if plan.get("preserve_actor_root"):
+            # A chair supports an already posed actor. Its backrest top is not a seat height.
+            hip=next((b for b in actor.GetSkeletonComponent().GetSkinBones() if b.GetName()=="CC_Base_Hip"),None)
+            samples=[]
+            for f,was in sorted(before.items()):
+                seek(f)
+                now=xyz(actor.WorldTransform().T())
+                if math.dist(now,was)>.3:raise RuntimeError("Chair import changed actor placement")
+                samples.append({"frame":f,"root_cm":now,"hip_cm":xyz(hip.WorldTransform().T()) if hip else None})
+            return {"status":"static_prop_staged","project":str(target),"prop":plan["name"],"object_id":str(prop.GetID()),"asset_sha256":plan["sha256"],"bounds_cm":[lo,hi],"dimensions_cm":measured,"actor_root_preserved":True,"samples":samples,"reused_prop":bool(resume),"qa_pass":False,"verified":False,**hidden}
         # Read every affected native Transform key before writing. Seat height
         # is absolute, never an increment to a newly interpolated key.
         key_frames=({start-1} if start>0 else set())|{start,last}
@@ -2600,18 +4397,36 @@ def capture_review_stills_native(root,spec,R,window):
         raise RuntimeError("Existing canonical review directory required")
     app=QtWidgets.QApplication.instance()
     old_time=G.GetTime();old_cam=S.GetCurrentCamera();images=[]
+    selectors=[c for c in window.findChildren(QtWidgets.QComboBox)
+               if c.objectName()=="qtCameraSwitchAction" and c.isVisible()]
+    follow_switch=len(selectors)==1 and selectors[0].currentText()=="Switch"
+    samples=[(sh,None) for sh in shots]
+    if selected and "review_frames" in shots[0]:
+        frames=shots[0]["review_frames"]
+        lo,hi=shots[0]["frames"]
+        if (not isinstance(frames,list) or not 1<=len(frames)<=24
+                or any(type(f) is not int or not lo<=f<=hi for f in frames)
+                or frames!=sorted(set(frames)) or "native_review_frame" in spec):
+            raise ValueError("Expected 1–24 ordered unique review frames in the selected shot")
+        for f in frames:
+            active=[(at,n) for n,at in cuts if at<=f]
+            if not active or max(active)[1]!=expected:
+                raise RuntimeError("Switch differs at review frame "+str(f))
+        samples=[(shots[0],f) for f in frames]
     try:
-        for sh in shots:
+        for sh,sample_frame in samples:
             override=spec.get("native_review_frame")
             if override is not None and (not spec.get("_workspace_segment") or len(spec["shots"])!=1 or type(override) is not int or not sh["frames"][0]<=override<=sh["frames"][1]):
                 raise ValueError("Requested still frame outside exact isolated shot")
-            f=override if override is not None else sum(sh["frames"])//2
+            f=sample_frame if sample_frame is not None else (override if override is not None else sum(sh["frames"])//2)
             c=cameras[(sh.get("native_camera_name") or sh["id"]) if selected else sh["id"]]
             suffix=f"_native_review_f{f}.png" if override is not None or selected else "_native_review.png"
             path=folder/(sh["id"]+suffix)
             tmp=path.with_name("."+path.stem+".tmp.png")
             if tmp.exists():raise RuntimeError("Pending QA capture; inspect before retry")
-            G.SetTime(T(f));S.SetCurrentCamera(c);G.ForceViewportUpdate()
+            G.SetTime(T(f))
+            if not follow_switch:S.SetCurrentCamera(c)
+            G.ForceViewportUpdate()
             loop=QtCore.QEventLoop();QtCore.QTimer.singleShot(150,loop.quit);loop.exec_(QtCore.QEventLoop.ExcludeUserInputEvents)
             if fps.RoundFrameIndex(G.GetTime())!=f or str(S.GetCurrentCamera().GetID())!=str(c.GetID()):
                 raise RuntimeError("QA still frame or camera mismatch")
@@ -2631,7 +4446,7 @@ def capture_review_stills_native(root,spec,R,window):
             images.append(item)
     finally:
         G.SetTime(old_time)
-        if old_cam is not None:S.SetCurrentCamera(old_cam)
+        if old_cam is not None and not follow_switch:S.SetCurrentCamera(old_cam)
         G.ForceViewportUpdate()
     lights=[{"name":o.GetName(),"type":type(o).__name__,"multiplier":float(o.GetMultiplier())}
             for o in S.FindObjects(R.EObjectType_Light)]
@@ -2935,20 +4750,37 @@ def prepare_expressions_lighting_native(root,spec,R,window,lighting_only=False):
         for f,weights in plan["keys"]:
             if type(f) is not int or not 0<=f<=last or len(weights)!=len(names) or any(type(v) not in (int,float) or not 0<=v<=1 for v in weights):
                 raise ValueError("Invalid expression key")
-        todo.append((name,fc,names,plan["keys"]))
+        # An empty channel schedule must not enable actor-wide auto-blink
+        # or open an editing session on an unrelated cast member.
+        if plan["keys"]:
+            todo.append((name,fc,names,plan["keys"]))
+    if not lighting_only and not todo and spec.get("native_lighting") is None:
+        raise ValueError("No expression keys or lighting changes requested")
     # An explicit null light plan applies expressions only. Imported scenes can
     # contain duplicate light names, so never select lights ambiguously by name.
     light_plan=spec["native_lighting"]
-    lights={}
+    lights={};renamed=[]
     if light_plan is None:
         if lighting_only:raise ValueError("Lighting plan required")
     else:
         scene_lights=list(S.FindObjects(R.EObjectType_Light))
+        # Optional explicit rename of duplicate-named lights (kept, never deleted):
+        # extra copies, ordered by object ID, become "<name>_2", "<name>_3"...
+        if light_plan.get("rename_duplicates") is True:
+            taken={str(o.GetName()) for o in scene_lights};groups={}
+            for o in sorted(scene_lights,key=lambda o:int(o.GetID())):groups.setdefault(str(o.GetName()),[]).append(o)
+            for name,group in groups.items():
+                n=2
+                for o in group[1:]:
+                    while name+"_"+str(n) in taken:n+=1
+                    new=name+"_"+str(n);taken.add(new);o.SetName(new)
+                    if str(o.GetName())!=new:raise RuntimeError("Light rename readback mismatch")
+                    renamed.append({"object_id":str(o.GetID()),"from":name,"to":new})
         lights={str(o.GetName()):o for o in scene_lights}
         if len(lights)!=len(scene_lights):raise RuntimeError("Duplicate light names; preserve existing lights")
-        if set(light_plan["lights"])!=set(lights):raise RuntimeError("Scene lights differ from lighting plan")
+        if set(light_plan["lights"])!=set(lights):raise RuntimeError("Scene lights differ from lighting plan: "+json.dumps(sorted(lights),ensure_ascii=False))
         for name,v in light_plan["lights"].items():
-            if not 0<=v["multiplier"]<=3 or len(v["color"])!=3 or any(not 0<=x<=1 for x in v["color"]):
+            if not 0<=v["multiplier"]<=3 or ("color" in v and (len(v["color"])!=3 or any(not 0<=x<=1 for x in v["color"]))):
                 raise ValueError("Invalid lighting values")
     results=[]
     if lighting_only:todo=[]
@@ -2968,7 +4800,8 @@ def prepare_expressions_lighting_native(root,spec,R,window,lighting_only=False):
         for name,v in light_plan["lights"].items():
             o=lights[name]
             for f in (0,last):
-                o.SetColor(T(f),R.RRgb(*v["color"]));o.SetMultiplier(T(f),v["multiplier"]);o.SetActive(T(f),True)
+                if "color" in v:o.SetColor(T(f),R.RRgb(*v["color"]))
+                o.SetMultiplier(T(f),v["multiplier"]);o.SetActive(T(f),True)
                 if "position_cm" in v:
                     ctl=o.GetControl("Transform");tr=R.RTransform();ctl.GetValue(T(f),tr)
                     tr.T().x,tr.T().y,tr.T().z=v["position_cm"];ctl.SetValue(T(f),tr)
@@ -2996,12 +4829,104 @@ def prepare_expressions_lighting_native(root,spec,R,window,lighting_only=False):
         fill_result={"native_light":light.GetName(),"multiplier":float(light.GetMultiplier()),"ambient_before":rgb(before),"ambient_after":rgb(after)}
     G.SetTime(T(0));G.ForceViewportUpdate()
     return {"status":"expressions_lighting_applied","project":str(target),"expressions":results,"scoped_fill":fill_result,
-            "lights":[{"name":n,"multiplier":float(o.GetMultiplier())} for n,o in lights.items()],
+            "lights":[{"name":n,"object_id":str(o.GetID()),"multiplier":float(o.GetMultiplier())} for n,o in lights.items()],"renamed_lights":renamed,
             "lighting_preserved":light_plan is None and not scoped_fill,"qa_pass":False,"verified":False}
+
+
+def _audio_aligned_dialogue_face(root,spec,R,window):
+    """Drive visible mouth morphs in spoken cards only, leaving Project Sound untouched."""
+    target=_exact_part(root,spec,R,window)
+    G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
+    cards={x["id"]:x for x in spec["shots"]}
+    folder=root/"deliverables"/spec["story"]/("ท่อน"+str(spec["part"])+"_สตอรี่บอร์ด")
+    cast={a.GetName():a for a in S.GetAvatars()}
+    prepared=[]; previous=-1
+    vowels={"EE":(.32,.0,.27),"ER":(.43,.11,.03),"IH":(.30,.0,.18),"AH":(.73,.0,.04),"OH":(.53,.32,.0),
+             "W_OO":(.32,.51,.0),"AE":(.55,.0,.23),"R":(.38,.15,.0),"T_L_D_N":(.28,.0,.07),
+             "B_M_P":(.055,.0,.0),"K_G_H_NG":(.39,.02,.02),"F_V":(.15,.0,.07),"CH_J":(.23,.15,.04),"S_Z":(.16,.0,.07),"TH":(.22,.0,.05),"NONE":(0.,0.,0.)}
+    for packet in spec["native_dialogue_face"]:
+        if set(packet)!={"shot","actor","frames","alignment_sha256"}:raise ValueError("Invalid dialogue packet")
+        sid,who=packet["shot"],packet["actor"];card=cards[sid];lo,hi=packet["frames"]
+        if card["frames"]!=[lo,hi] or lo<=previous or who not in cast:raise ValueError("Dialogue scope differs from exact shot")
+        previous=hi
+        entry=[a for a in card["acting"] if a["actor"]==who]
+        if len(entry)!=1 or not any(b.get("speech",{}).get("mode")=="dialogue" for b in entry[0].get("beats",[])):
+            raise ValueError("Only native storyboard dialogue actors are eligible")
+        paths=[folder/(sid+"_audio_alignment.json")]
+        if sid==spec["shots"][1]["id"]: paths.append(folder/("T"+str(spec["part"])+"_audio_alignment.json"))
+        matches=[p for p in paths if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest()==packet["alignment_sha256"]]
+        if len(matches)!=1:raise ValueError("Exact dialogue alignment unavailable")
+        alignment=json.loads(matches[0].read_text(encoding="utf-8-sig"))
+        if alignment["shot"]!=sid or alignment.get("actor",who)!=who or alignment.get("frames",[lo,hi])!=[lo,hi] or abs(float(alignment["fps"])-6000/fps.TickPerFrame())>.01:
+            raise ValueError("Audio cues do not match the scoped actor/timeline")
+        a=cast[who];fc=a.GetFaceComponent();available=list(fc.GetExpressionNames(""))
+        def channel(suffixes):
+            normalized=lambda t:re.sub(r"[^a-z0-9]","",t.lower())
+            key=[normalized(x) for x in suffixes]
+            return next((n for k in key for n in available if normalized(n)==k),None) or next((n for k in key for n in available if normalized(n).endswith(k)),None)
+        jaw=channel(["Jaw_Open","Mouth_Open","Open_Jaw"])
+        if not jaw:raise RuntimeError("Jaw morph missing for "+who+"; "+repr([n for n in available if "jaw" in n.lower() or "open" in n.lower()])[:1200])
+        opt=[(channel(["Mouth_Pucker","Mouth_Funnel"]),1),(channel(["Mouth_Stretch_L","Mouth_Stretch_Left"]),2),(channel(["Mouth_Stretch_R","Mouth_Stretch_Right"]),2)]
+        channels=[jaw]+[n for n,_ in opt if n and n!=jaw]
+        if len(channels)!=len(set(channels)):raise RuntimeError("Ambiguous face channels")
+        def weights(kind,strength):
+            shape=vowels[kind]; gain=max(0.,min(1.,float(strength)/82.))
+            # Calibrate to visibly natural speech: previewed full gains looked like a shout.
+            gain*=0.61 if re.sub(r"[^a-z]","",jaw.lower()).endswith("mouthopen") else 0.70
+            return [round(float(v)*gain,4) for v in [shape[0]]+[shape[i] for n,i in opt if n and n!=jaw]]
+        keys=[]; pf=lo-1
+        for fr,kind,amount in alignment["keys"]:
+            if type(fr) is not int or not lo<=fr<=hi or fr<=pf or kind not in vowels or not 0<=amount<=100:raise ValueError("Invalid aligned mouth key")
+            keys.append((fr,weights(kind,amount)));pf=fr
+        if len(keys)<8 or keys[0][0]!=lo or not any(k[1][0]>=.33 for k in keys):raise ValueError("Dialogue has no usable articulation")
+        if keys[-1][0]<hi:keys.append((hi,[0.]*len(channels)))
+        # Use asymmetric expression, only with a separate named morph from speech.
+        mood=[]
+        if spec.get("_render_approval",{}).get("target",{}).get("preview")=="dialogue":
+            side="Left" if sid.endswith("03") else "Right"
+            short=side[0]
+            groups=(
+                (channel(["Mouth_Smile_"+short,"Mouth_Smile_"+side,"Mouth_Corner_Pull_"+short,"Mouth_Corner_Pull_"+side]),.31),
+                (channel(["Mouth_Dimple_"+short,"Mouth_Dimple_"+side]),.14),
+                (channel(["Eye_Squint_"+short,"Eye_Squint_"+side]),.18),
+                (channel(["Brow_Raise_Outer_"+side,"Brow_Outer_Up_"+short]),.21),
+            )
+            chosen=[(n,z) for n,z in groups if n and n not in channels]
+            if chosen:
+                left=hi-lo
+                marks=[(lo,0.),(lo+round(left*.12),.56),(lo+round(left*.27),1.),(lo+round(left*.52),.5),
+                       (lo+round(left*.74),.87),(hi-round(left*.10),.5),(hi,0.)]
+                mood=([n for n,z in chosen],[(fr,[round(z*gain,4) for n,z in chosen]) for fr,gain in marks])
+        prepared.append((sid,a,fc,channels,keys,mood))
+    if not prepared:raise ValueError("No dialogue keys requested")
+    old=G.GetTime(); results=[]
+    try:
+        for sid,a,fc,channels,keys,mood in prepared:
+            fc.BeginKeyEditing()
+            try:
+                for fr,weights in keys:fc.AddExpressionKeys(T(fr),channels,weights,T(0))
+                if mood:
+                    for fr,weights in mood[1]:fc.AddExpressionKeys(T(fr),mood[0],weights,T(0))
+            finally:fc.EndKeyEditing()
+            check=[keys[0],*sorted(keys,key=lambda v:-v[1][0])[:4],keys[-1]]
+            rows=[]
+            for fr,expected in check:
+                G.SetTime(T(fr));a.Update();G.ForceViewportUpdate()
+                got=list(fc.GetExpressionWeights(T(fr),channels))
+                rows.append({"frame":fr,"desired":expected,"measured":[round(float(x),4) for x in got]})
+            results.append({"shot":sid,"actor":a.GetName(),"channels":channels,"keys":len(keys),"samples":rows,
+                            "mood_channels":mood[0] if mood else [],
+                            "mouth_motion_readback":any(r["measured"] and r["measured"][0]>.25 for r in rows)})
+    finally:G.SetTime(old);G.ForceViewportUpdate()
+    verified=all(x["mouth_motion_readback"] for x in results)
+    return {"status":"dialogue_face_applied" if verified else "dialogue_face_readback_incomplete",
+            "project":str(target),"shots":results,"audio_imported":False,"qa_pass":False,"verified":False}
 
 
 def prepare_lipsync_native(root,spec,R,window):
     """Install a silent viseme clip from local audio alignment; never load voice audio."""
+    if spec.get("native_dialogue_face"):
+        return _audio_aligned_dialogue_face(root,spec,R,window)
     target=_exact_part(root,spec,R,window)
     plan=spec["native_lipsync"];G,S=R.RGlobal,R.RScene;fps=G.GetFps();T=fps.IndexedFrameTime
     a=next(x for x in S.GetAvatars() if x.GetName()==plan["actor"])
@@ -3418,7 +5343,7 @@ def material_color_native(root, spec, R, window, mode):
 
 def collect(spec,policy,window=None,mode="review"):
     """Native UI thread; summary is read-only; prepare_project explicitly opens a canonical part."""
-    if mode not in MATERIAL_MODES + (RENDER_MODE, LOCATION_MODE, "export_location_cast", "export_location_props", LOCATION_MERGE_MODE, LOCATION_STAGE_MODE, "capture_selection_anchor","inspect_external_motion_converter","open_external_motion_converter","inspect_external_motion_dialog","inspect_angelo_room","export_angelo_room","summary","review","prepare_project","prepare_cast","prepare_sound","inspect_sound","audio_mix_probe","save_progress","save_as","prepare_pose_base","reload_story_tools","prepare_camera_sequence","sync_camera_switch","sync_actor_location","prepare_held_prop","prepare_static_prop","capture_review_stills","capture_projection_plate","refine_held_grip","prepare_expressions_lighting","prepare_lipsync","adjust_lighting"):raise ValueError("Invalid native audit mode")
+    if mode not in MATERIAL_MODES + (RENDER_MODE, LOCATION_MODE, "export_location_cast", "export_location_props", LOCATION_MERGE_MODE, LOCATION_STAGE_MODE, "capture_selection_anchor","inspect_external_motion_converter","open_external_motion_converter","inspect_external_motion_dialog","inspect_angelo_room","export_angelo_room","export_angelo_cast","summary","review","prepare_project","prepare_cast","prepare_sound","inspect_sound","audio_mix_probe","save_progress","save_as","prepare_pose_base","reload_story_tools","prepare_camera_sequence","sync_camera_switch","sync_actor_location","prepare_held_prop","prepare_static_prop","capture_review_stills","capture_projection_plate","refine_held_grip","prepare_expressions_lighting","prepare_lipsync","adjust_lighting"):raise ValueError("Invalid native audit mode")
     import RLPy as R
     from PySide2 import QtCore as C, QtWidgets as W
     G,S=R.RGlobal,R.RScene
@@ -3441,10 +5366,50 @@ def collect(spec,policy,window=None,mode="review"):
     if window is None:
         window=next((w for w in app.topLevelWidgets() if w.isVisible() and w.windowTitle().startswith("iClone ")),None)
     if window is None:raise RuntimeError("No live iClone window")
+    if mode=="export_angelo_cast":
+        from btp import exporter
+        root=Path(__file__).resolve().parents[2]
+        project=_exact_part(root,spec,R,window)
+        packet=spec["_scoped_angelo_cast"]
+        base=(root/"deliverables"/spec["story"]).resolve()
+        dst=(root/packet["folder"]).resolve()
+        if base not in dst.parents or not dst.is_dir():raise ValueError("Exact existing same-story folder required")
+        names=set(spec["cast"])
+        if type(packet["actors"]) is not list or not 1<=len(packet["actors"])<=4:raise ValueError("Select 1–4 planned characters")
+        native=list(S.GetAvatars());working=[]
+        for i,row in enumerate(packet["actors"]):
+            if set(row)!={"name","id"} or row["name"] not in names:raise ValueError("Unplanned actor")
+            matches=[a for a in native if a.GetName()==row["name"] and str(a.GetID())==row["id"]]
+            if len(matches)!=1:raise RuntimeError("Named live actor/ID changed")
+            folder=dst/("actor_%02d"%i)
+            if folder.exists():raise RuntimeError("Existing actor export preserved")
+            working.append((row,matches[0],folder))
+        if len({row["id"] for row,_,_ in working})!=len(working):raise ValueError("Duplicate actor")
+        report=[]
+        for row,avatar,folder in working:
+            flag=R.RFileIO.CheckExportFbxHasLicense(avatar)
+            if flag is not True:
+                report.append({**row,"status":"not_export_licensed","native_license":str(flag)})
+                continue
+            folder.mkdir();p=folder/(row["name"]+".fbx")
+            exp=exporter.Exporter(avatar,no_window=True)
+            exp.set_avatar(avatar); exp.set_paths(str(p))
+            exp.option_profile_data=True
+            exp.option_hik_data=True
+            exp.option_current_pose=False
+            exp.option_current_animation=True
+            exp.option_fps=R.RFps.Fps60
+            exp.option_animation_only=False
+            exp.option_t_pose=False
+            exp.export_fbx()
+            report.append({**row,"status":"exported" if p.is_file() and p.stat().st_size else "native_export_failed",
+                "file":str(p),"files":[x.name for x in folder.iterdir()],"source":str(project)})
+        return {"status":"cast_transfer_readback","project":str(project),"actors":report,"scene_changed":False}
     if mode in ("inspect_angelo_room","export_angelo_room"):
         root=Path(__file__).resolve().parents[2]
         project=_exact_part(root,spec,R,window)
-        sheet=spec.get("native_angelo_room") or {}
+        scoped_props=mode=="export_angelo_room" and "_scoped_angelo_props" in spec
+        sheet=(spec["_scoped_angelo_props"] if scoped_props else spec.get("native_angelo_room")) or {}
         props=list(S.GetProps())
         if mode=="inspect_angelo_room":
             fps=G.GetFps()
@@ -3462,7 +5427,7 @@ def collect(spec,policy,window=None,mode="review"):
                 assets.append({"name":n,"id":str(o.GetID()),"min_cm":xyz(l),"max_cm":xyz(h),"licensed":R.RFileIO.CheckExportFbxHasLicense(o) is True})
             return {"status":"angelo_room_inspected","project":str(project),"cameras":cams,"props":assets,"scene_changed":False}
         if set(sheet)!={"shot","camera","cut","objects","folder"}:raise ValueError("Exact Angelo room export plan required")
-        sh,=[x for x in spec["shots"] if x["id"]==sheet["shot"] and x.get("native_camera_name")==sheet["camera"]]
+        sh,=[x for x in spec["shots"] if x["id"]==sheet["shot"] and (x.get("camera") if scoped_props else x.get("native_camera_name"))==sheet["camera"]]
         fps=G.GetFps()
         if [sheet["camera"],sheet["cut"]] not in [[c.GetName(),int(f)] for c,f in S.GetSwitchCameraFrameIndexs(fps)]:
             raise RuntimeError("Live camera cut changed; no export")
@@ -3475,7 +5440,8 @@ def collect(spec,policy,window=None,mode="review"):
             raise ValueError("Bounded distinct room asset identities are required")
         checks=[]
         for idx,x in enumerate(entries):
-            if set(x)!={"id","name"} or not re.match(r"^(?:Wall|Floor|T5_C08|T5_Barami|Luxury_Glass_Display_Cabinet|Luxury_Side_sofa)",x["name"]):raise ValueError("Room asset scope required")
+            if not isinstance(x,dict) or set(x)!={"id","name"} or not isinstance(x["name"],str) or not x["name"] or x["name"]=="Shadow Catcher":raise ValueError("Exact live prop identity required")
+            if not scoped_props and not re.match(r"^(?:Wall|Floor|T5_C08|T5_Barami|Luxury_Glass_Display_Cabinet|Luxury_Side_sofa)",x["name"]):raise ValueError("Room asset scope required")
             matching=[o for o in props if str(o.GetID())==x["id"] and o.GetName()==x["name"]]
             if len(matching)!=1:raise RuntimeError("Room asset identity changed")
             o=matching[0]
@@ -3493,20 +5459,87 @@ def collect(spec,policy,window=None,mode="review"):
                 manifest.append({"name":x["name"],"id":x["id"],"status":"native_export_failed","native_status":str(rc)})
                 continue
             manifest.append({"name":x["name"],"id":x["id"],"status":"exported","file":str(path),"bytes":path.stat().st_size,"position_cm":xyz(o.WorldTransform().T())})
-        return {"status":"angelo_room_exported","project":str(project),"objects":manifest,"scene_changed":False}
+        cameras=[]
+        if scoped_props:
+            all_cams={cam.GetName():cam for cam in S.GetCameras()}
+            for card in spec["shots"]:
+                cam=all_cams.get(card.get("camera"))
+                if cam is None:continue
+                frames=card["frames"]
+                if isinstance(frames,str):frames=[int(x) for x in frames.split()]
+                samples=[]
+                for frame in frames:
+                    tm=fps.IndexedFrameTime(frame);tf=R.RTransform()
+                    cam.GetControl("Transform").GetValue(tm,tf)
+                    samples.append({"frame":frame,"position_cm":xyz(tf.T()),"quaternion_xyzw":[float(getattr(tf.R(),k)) for k in "xyzw"],"focal_mm":float(cam.GetFocalLength(tm))})
+                cameras.append({"name":card["camera"],"samples":samples})
+        return {"status":("angelo_props_exported" if scoped_props else "angelo_room_exported"),"project":str(project),"objects":manifest,"cameras":cameras,"scene_changed":False}
     if mode == "capture_selection_anchor":
         return capture_selection_anchor_native(Path(__file__).resolve().parents[2], spec, R, window)
     if mode in ("inspect_external_motion_converter","open_external_motion_converter"):
         target=_exact_part(Path(__file__).resolve().parents[2],spec,R,window)
-        clean=lambda value:re.sub(r"[^a-z]","",str(value).lower().split("\t",1)[0])
-        file_menus=[a.menu() for a in window.menuBar().actions() if a.menu() is not None and clean(a.text())=="file"]
-        imp=[a.menu() for menu in file_menus for a in menu.actions() if a.menu() is not None and clean(a.text())=="import"]
-        found=[a for menu in imp for a in menu.actions() if clean(a.text()) in ("convertexternalmotion","importexternalmotion")]
-        if mode == "open_external_motion_converter":
-            action,=[a for a in found if clean(a.text())=="convertexternalmotion" and a.isEnabled()]
-            C.QTimer.singleShot(275,action.trigger)
-            return {"status":"converter_dialog_requested","project":str(target),"scene_changed":False,"qa_pass":False}
-        return {"status":"converter_inspected","project":str(target),"actions":[{"name":a.text(),"enabled":a.isEnabled()} for a in found],"qa_pass":False,"scene_changed":False}
+        from shiboken2 import isValid, wrapInstance
+        native_main=wrapInstance(int(R.RUi.GetMainWindow()), W.QMainWindow)
+        if native_main is None or native_main.windowTitle()!=window.windowTitle():
+            raise RuntimeError("Native main menu does not belong to the exact open project")
+        window=native_main
+        clean=lambda value:re.sub(r"[^a-z]","",str(value).lower().split("\\t",1)[0])
+        menubar=window.menuBar()
+        if app.activeModalWidget() or app.activePopupWidget():
+            raise RuntimeError("Close the existing menu or dialog before inspecting the converter")
+        # Keep each QAction/menu wrapper alive and resolve it only once. A stale
+        # wrapper may still exist after iClone rebuilds its dynamically populated menus.
+        def named_actions(container, names):
+            return [a for a in container.actions() if isValid(a) and clean(a.text()) in names]
+        def named_menus(owner, keys):
+            rows=[]
+            for a in named_actions(owner,keys):
+                menu=a.menu()
+                if menu is not None and isValid(menu) and menu not in rows:
+                    rows.append(menu)
+            return rows
+        def unique(items, description):
+            if len(items)!=1:
+                raise RuntimeError("Expected one live %s; found %d" % (description,len(items)))
+            return items[0]
+        tops=[m for m in window.findChildren(W.QMenu) if isValid(m) and clean(m.title())=="file"]
+        file_menu=unique(tops or named_menus(menubar,{"file"}),"File menu")
+        file_action=unique(named_actions(menubar,{"file"}),"File menu bar action")
+        anchor=menubar.actionGeometry(file_action).bottomLeft()
+        file_menu.popup(menubar.mapToGlobal(anchor))
+        opened=None
+        try:
+            imports=named_actions(file_menu,{"import"})
+            import_action=unique(imports,"File > Import action")
+            opened=import_action.menu()
+            if opened is None or not isValid(opened):
+                candidates=[m for m in file_menu.findChildren(W.QMenu)
+                            if isValid(m) and clean(m.title())=="import"]
+                opened=unique(candidates,"File > Import submenu")
+            sub_anchor=file_menu.actionGeometry(import_action).topRight()
+            opened.popup(file_menu.mapToGlobal(sub_anchor))
+            found=named_actions(opened,{"convertexternalmotion","importexternalmotion"})
+            actions=[{"name":a.text(),"enabled":a.isEnabled()} for a in found]
+            if mode == "open_external_motion_converter":
+                exact=unique([a for a in found if clean(a.text())=="convertexternalmotion" and a.isEnabled()],
+                             "enabled Convert External Motion action")
+                def trigger_converter():
+                    # The callback runs after the registered watcher has returned.
+                    # Never trigger a stale action, a moved scene or a newly opened modal.
+                    if isValid(exact) and exact.isEnabled() and not G.IsPlaying() and not app.activeModalWidget():
+                        try:
+                            _exact_part(Path(__file__).resolve().parents[2],spec,R,window)
+                        except RuntimeError:
+                            return
+                        exact.trigger()
+                C.QTimer.singleShot(275,trigger_converter)
+                return {"status":"converter_dialog_requested","project":str(target),"scene_changed":False,"qa_pass":False}
+            return {"status":"converter_inspected","project":str(target),"actions":actions,"qa_pass":False,"scene_changed":False}
+        finally:
+            if opened is not None and isValid(opened):
+                opened.hide()
+            if isValid(file_menu):
+                file_menu.hide()
 
     if mode in ("export_location_props","export_location_cast"):
         return export_location_props_native(Path(__file__).resolve().parents[2],spec,R,window,cast=mode=="export_location_cast")
@@ -3533,10 +5566,6 @@ def collect(spec,policy,window=None,mode="review"):
         return {"status": "merge_dialog_requested", "project": report["project"], "source": source,
                 "planned_objects": names or [], "verified": False, "qa_pass": False}
     if mode == RENDER_MODE:
-        if not spec.get("_workspace_segment"):
-            timing=_timed_audio_preflight(Path(__file__).resolve().parents[2],spec,R,window)
-            if not timing.get("plan_compatible") or not timing.get("range_matches") or not timing.get("cut_alignment",{}).get("matches"):
-                return {"status":"audio_timing_blocked","audio_timing":timing,"issues":timing.get("issues",[])+["Final Switcher and project range must match actual narration"],"verified":False,"qa_pass":False}
         import importlib.util
         import story_panel
         root = Path(__file__).resolve().parents[2]
@@ -3548,6 +5577,47 @@ def collect(spec,policy,window=None,mode="review"):
         module = importlib.util.module_from_spec(loader)
         loader.loader.exec_module(module)
         approval = spec["_render_approval"]
+        from pathlib import Path as ProjectPath
+        exact=_exact_part(root,spec,R,window)
+        if str(exact)!=str(ProjectPath(approval["target"]["project"]).resolve(strict=True)):
+            raise RuntimeError("Export target no longer matches the exact open part")
+        render_target=approval["target"]
+        # iClone changes the active playback markers when RenderVideo exports
+        # a subset. Recover only the known dialogue subset of this exact part.
+        if not render_target.get("preview") and not render_target.get("segment"):
+            fps=G.GetFps(); T=fps.IndexedFrameTime
+            actual=tuple(fps.RoundFrameIndex(t) for t in (G.GetStartTime(),G.GetEndTime()))
+            dialogue=spec.get("native_dialogue_face") or []
+            planned=(int(render_target["first"]),int(render_target["last"]))
+            if dialogue and actual==(dialogue[0]["frames"][0],dialogue[-1]["frames"][1]) and actual!=planned:
+                cuts=[(c.GetName(),int(i)) for c,i in S.GetSwitchCameraFrameIndexs(fps)]
+                if G.IsPlaying() or cuts!=[tuple(x) for x in render_target["cuts"]]:
+                    raise RuntimeError("Cannot restore full playback with mismatched live Switch cuts")
+                G.SetStartTime(T(planned[0]));G.SetEndTime(T(planned[1]))
+                preview_start=getattr(G,"SetPreviewStartTime",None)
+                if callable(preview_start):preview_start(T(planned[0]))
+                G.SetPreviewEndTime(T(planned[1]))
+                G.SetTime(T(planned[0]));G.ForceViewportUpdate()
+                if tuple(fps.RoundFrameIndex(t) for t in (G.GetStartTime(),G.GetEndTime()))!=planned:
+                    raise RuntimeError("Full playback range did not read back")
+        if not spec.get("_workspace_segment"):
+            timing=_timed_audio_preflight(root,spec,R,window)
+            if not timing.get("plan_compatible") or not timing.get("range_matches") or not timing.get("cut_alignment",{}).get("matches"):
+                return {"status":"audio_timing_blocked","audio_timing":timing,"issues":timing.get("issues",[])+["Final Switcher and project range must match actual narration"],"verified":False,"qa_pass":False}
+        if not render_target.get("preview") and not render_target.get("segment") and spec.get("native_stage",{}).get("reviewed_dialogue_expression_render") is True:
+            applied=prepare_expressions_lighting_native(root,spec,R,window)
+            if not all(any(max(row["weights"],default=0)>.40 for row in a["samples"]) for a in applied.get("expressions",[])) or not applied.get("expressions"):
+                raise RuntimeError("Stronger dialogue expression keys did not read back")
+        if approval["target"].get("preview")=="dialogue":
+            result=_audio_aligned_dialogue_face(root,spec,R,window)
+            if result["status"]!="dialogue_face_applied" or any(not x["mood_channels"] for x in result["shots"]):
+                raise RuntimeError("Dialogue face key readback or expression channels unavailable")
+        # Native WAV probing and choosing MP4 can dirty the project's render settings.
+        # Apply the final preset before saving, not between the clean and final checks.
+        module.prepare_render_preset(G,window,W)
+        if window.windowTitle().rstrip().endswith("*"):
+            saved=save_progress_native(root,spec,R,window)
+            if not saved.get("verified"):raise RuntimeError("Could not save the canonical MP4 settings")
         return module.Panel.render_live_video(story_panel._PANEL, approval=approval)
     if mode in MATERIAL_MODES:
         return material_color_native(Path(__file__).resolve().parents[2], spec, R, window, mode)
@@ -3909,8 +5979,8 @@ def evaluate(spec,policy,snapshot,record,root):
         rev=digest({"shot":shot,"policy":policy,"tracks":scoped,"samples":samples})
         issues=[];measured=[]
         plan=shot.get("acting")
-        if not isinstance(plan,list) or not plan:
-            issues.append({"check":"shot_cast_plan","detail":"Need exact visible actor names, body mode, face requirements, emotion channels and Look At from storyboard"})
+        if not has_cast_plan(shot):
+            issues.append({"check":"shot_cast_plan","detail":"Need exact visible actor names, body mode, face requirements, emotion channels and Look At from storyboard, or an empty cast with no_cast_reason"})
             plan=[]
         seen=set()
         for entry in plan:
@@ -3973,7 +6043,7 @@ def evaluate(spec,policy,snapshot,record,root):
 
 def request_live(root,spec,policy,timeout=None,mode="review"):
     """Run one fixed existing watcher job; project preparation is explicit, review alone plays the timeline."""
-    if mode not in MATERIAL_MODES + (RENDER_MODE, LOCATION_MODE, "export_location_cast", "export_location_props", LOCATION_MERGE_MODE, LOCATION_STAGE_MODE, "capture_selection_anchor","inspect_external_motion_converter","open_external_motion_converter","inspect_external_motion_dialog","inspect_angelo_room","export_angelo_room","summary","review","prepare_project","prepare_cast","prepare_sound","inspect_sound","audio_mix_probe","save_progress","save_as","prepare_pose_base","reload_story_tools","prepare_camera_sequence","sync_camera_switch","sync_actor_location","prepare_held_prop","prepare_static_prop","capture_review_stills","capture_projection_plate","refine_held_grip","prepare_expressions_lighting","prepare_lipsync","adjust_lighting"):raise ValueError("Invalid native audit mode")
+    if mode not in MATERIAL_MODES + (RENDER_MODE, LOCATION_MODE, "export_location_cast", "export_location_props", LOCATION_MERGE_MODE, LOCATION_STAGE_MODE, "capture_selection_anchor","inspect_external_motion_converter","open_external_motion_converter","inspect_external_motion_dialog","inspect_angelo_room","export_angelo_room","export_angelo_cast","summary","review","prepare_project","prepare_cast","prepare_sound","inspect_sound","audio_mix_probe","save_progress","save_as","prepare_pose_base","reload_story_tools","prepare_camera_sequence","sync_camera_switch","sync_actor_location","prepare_held_prop","prepare_static_prop","capture_review_stills","capture_projection_plate","refine_held_grip","prepare_expressions_lighting","prepare_lipsync","adjust_lighting"):raise ValueError("Invalid native audit mode")
     if mode not in ("summary", "review") or (mode=="summary" and spec.get("_check_audio_timing")):
         spec={**spec,"_prepare_expires":time.time()+(10 if mode=="capture_selection_anchor" else 150)}
         limit = 1800 if mode == RENDER_MODE else (600 if mode == "export_location_cast" else 360 if mode == "capture_projection_plate" else 150)
@@ -3995,7 +6065,7 @@ def request_live(root,spec,policy,timeout=None,mode="review"):
     if timeout is None:
         first,last=spec["shots"][0]["frames"][0],spec["shots"][-1]["frames"][1]
         duration=(last-first+1)/float(spec["fps"])
-        timeout=(90 if spec.get("_check_audio_timing") else 15) if mode=="summary" else max(90,125+5*duration)
+        timeout=(90 if spec.get("_check_audio_timing") else 240) if mode=="summary" else max(90,125+5*duration)
     until=time.monotonic()+timeout
     while time.monotonic()<until:
         if receipt.is_file():

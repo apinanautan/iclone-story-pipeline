@@ -11,6 +11,17 @@ spec.loader.exec_module(mod)
 
 
 class AngeloMotionTests(unittest.TestCase):
+    def test_existing_baked_action_requires_explicit_rig_and_actor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src=Path(tmp)/"walk.blend"
+            src.touch()
+            args=["--reuse-blend",str(src)]
+            for extra in ([],["--actor","Rig"],["--rig","target.blend"]):
+                with self.assertRaises(ValueError):mod.parse(args+extra)
+            args+=["--rig","target.blend","--actor","Rig"]
+            self.assertEqual(mod.parse(args).reuse_blend,src)
+            for extra in (["generate"],["--reuse","walk.npz"],["--base-from","other.blend"]):
+                with self.assertRaises(ValueError):mod.parse(args+extra)
     def test_simple_one_prompt(self):
         opts = mod.parse(["A gentle seated nod", "--seconds", "6"])
         self.assertEqual(opts.seconds, 6)
@@ -45,3 +56,4 @@ class AngeloMotionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

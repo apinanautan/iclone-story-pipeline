@@ -63,6 +63,12 @@ LINKS=[
  ("cc5-export","CC5","ส่งออก iAvatar ที่อนุมัติ",B+"cc5_avatar_export.py","Ai-cc5.cmd preview","ส่งออกผ่าน Preview หลังอนุมัติจริงเท่านั้น"),
  ("datalink","DataLink","CC5 ↔ Blender",B+"cc5_studio_panel.py","","พบขั้น Data Link ใน Workspace เดิม; ยังไม่มีคำสั่งที่ยืนยันในทะเบียนนี้ ให้ค้นเจ้าของเครื่องมือจริงก่อนส่ง")
 ]
+def hub_assets(root,name):
+    """Owner's Documents/Studio Hub folder when present, else the copy shipped in this repo."""
+    own=Path(root).parent/"Studio Hub"/name
+    return own if own.is_dir() else Path(root)/"studio_hub"/name
+
+
 def exists(f):
     return f.is_file() and not f.is_symlink()
 
@@ -176,7 +182,7 @@ ICLONE_ACTIVITY_GROUPS={
 ICLONE_ACTIVITY_OPS={op:kind for kind,ops in ICLONE_ACTIVITY_GROUPS.items() for op in ops}
 STORY_ACTIVITY_TOOLS=frozenset(("central_work_standard","scene_command","rgb_mocap","iclone_native","snap_current","iclone-pose-views","actor-placement","merge-scene","selection-anchor","set_range","use_part","new_story","do_next_step","status","steps","rules","skill_info","plugin_capabilities","version","log","approve","clean_temp_files","storyboard_sketch_generate","studio_shortcuts","studio_tool_select"))
 OTHER_ACTIVITY_KINDS={
-    "angelo-review-preview":"render","angelo-clip-motion":"motion","angelo-motion":"motion","motionbricks":"motion","motionbricks-motion":"motion",
+    "cc5-hand-poses":"motion","angelo-review-preview":"render","angelo-clip-motion":"motion","angelo-motion":"motion","code-motion":"motion","motionbricks":"motion","motionbricks-motion":"motion",
     "forma-mesh":"prop","bda-anchor":"prop","formframe":"qa","mesh-quality":"qa",
     "rigfit-cpu":"actor","ac9-cloth":"cloth","cc5-create":"cloth","cc5-repair":"cloth",
     "garment-qa":"qa","cc5-preview":"actor","cc5-bridge":"actor","CC5 Python Bridge":"actor",
@@ -327,6 +333,8 @@ def classify_shell_job(root,dino,exe,args,cwd=None,dry=False,help_only=False):
         mode=observed_activity_mode({**identity,"tool":tool,"parameters":params})
         return {**identity,"activity_kind":kind,"activity_mode":mode}
 
+    if script==_norm_path(str(root/"scripts/workspace_cc5_hand_pose.py")):
+        return result("cc5-hand-poses",op,"discovery" if op in ("inspect","--help","-h") else "dry_run" if op=="dry-run" else "work") if op in ("inspect","dry-run","apply","--help","-h") else {}
     if script==_norm_path(str(root/"scripts/angelo_review_preview.py")):
         return result("angelo-review-preview","help","discovery") if "--help" in args[i+1:] else result("angelo-review-preview","render_preview","work")
     if script==_norm_path(str(root/"mcp_server/rgb_mocap_tools.py")):
@@ -565,6 +573,14 @@ def build_catalog_rows(root, base):
         f'& "{exe}" -b --factory-startup --python-exit-code 5 --python "<reviewed-house.py>" -- "<new-output.blend>"' if ready else "",
         "ทางหลัก: เขียนโครงห้องเป็นเมตร → ผนังและช่องเปิด → วัสดุ → ตรวจภาพ แล้วส่งออก .blend ใหม่ ไม่รัน Python จากโพสต์โดยตรง",
         "พบ Angelo บนเครื่อง" if ready else "ไม่พบ Angelo", "https://docs.blender.org/api/current/")
+    bob=root/"scripts/workspace_bob.py"
+    if bob.is_file():
+        bob_binary=Path(os.environ.get("LOCALAPPDATA") or Path.home()/"AppData/Local")/"Studio Hub/Tools/Bob/bob-linux-x86_64-v0.1.10"
+        add("build-bob",BUILD_GROUPS[1],"Bob 3D · สร้างโมเดล / พร็อป",bob,
+            'python -B -X utf8 scripts/workspace_bob.py --app',
+            "เปิดเครื่องมือเขียน Bob .pipe พร้อมตัวอย่างพร็อป ชิ้นส่วน ผนังและกระถาง สร้าง GLB เข้า Angelo โดยไม่แก้ฉากที่เปิดอยู่",
+            "พบ Bob 0.1.10 · ใช้ Ubuntu/WSL" if bob_binary.is_file() else "มีหน้าเครื่องมือ · Bob runtime ยังไม่พร้อม",
+            "https://github.com/Bndrwe/bob/tree/v0.1.10")
     add("build-geometry-nodes",BUILD_GROUPS[2],"Geometry Nodes · กระจายต้นไม้และของซ้ำ",exe,"",
         "ใช้โหนดใน Angelo วางต้นไม้ หญ้า หิน กระเบื้อง หรือชั้นวางซ้ำ ใช้ instance ก่อนเพื่อลดโหลดฉาก",
         "เครื่องมือใน Angelo" if ready else "ยังไม่พบ runtime", "https://docs.blender.org/manual/en/latest/modeling/geometry_nodes/index.html")
@@ -599,7 +615,7 @@ def index(root=ROOT,diagnostic=None,registry=None,dino=DINO):
         f=cc/rel;ok=exists(f);cwd=str(f.parent if rel.startswith(GP) else cc)
         empty_source=ok and f.suffix.lower()==".py" and f.stat().st_size==0
         ok=ok and not empty_source
-        if ident=="forma-mesh" and ok:cmd='"'+str(f)+'" --help'
+        if ident=="forma-mesh" and ok:cmd='"'+str(f)+'" --help' 
         if rel.startswith(GP) and cmd.startswith("python "):
             exe=cc/GP/".venv/Scripts/python.exe"
             cmd='"'+str(exe)+'" '+cmd[7:]
@@ -642,7 +658,64 @@ def index(root=ROOT,diagnostic=None,registry=None,dino=DINO):
         purpose=bda_prompt(),status="พบ CLI และ Add-on ต้นทาง" if bda_ok else "ไม่พบไฟล์หรือ runtime",
         mode="template" if bda_ok else "reference",receipt=None))
     rows.append(rigfit_row())
+    try:
+        from . import ac9_partfit_contact
+    except ImportError:
+        import ac9_partfit_contact
+    rows.append(ac9_partfit_contact.catalog(root))
+    try:
+        from . import workspace_cc5_hand_pose
+    except ImportError:
+        import workspace_cc5_hand_pose
+    rows.append(workspace_cc5_hand_pose.catalog(root))
+    if exists(root/"scripts/workspace_astra_assets.py"):
+        try:
+            from . import workspace_astra_assets
+        except ImportError:
+            import workspace_astra_assets
+        rows.append(workspace_astra_assets.catalog(root))
+    hair=Path(os.environ.get("LOCALAPPDATA") or Path.home()/"AppData/Local")/"Studio Hub/Tools/SAFE-Hair"
+    check=hair/"SAFE-Hair-check.cmd"
+    if check.is_file():
+        report=hair/"tool.json"
+        model_ok=report.is_file() and all((hair/"models"/n).is_file() for n in ("safehair_hair20k.pt","curl_bank.npz"))
+        head=(hair/"assets/usc_template.npz").is_file()
+        rows.append(dict(id="safe-hair-image",category="ทรงผม / 3D",title="SAFE-Hair · รูปเดียวเป็นเส้นผม 3D",
+                         source=str(hair/"เริ่มที่นี่-SAFE-Hair.md"),cwd=str(hair),
+                         command='"'+str(check)+'"', mode="template",receipt=None,
+                         official_url="https://github.com/SAFE-Hair/Code",
+                         status=("มีไฟล์ต้นทาง · ยังต้องตรวจ runtime" if model_ok and head else
+                                 "โมเดลพร้อม · ยังขาด USC template" if model_ok else "อยู่ในโฟลเดอร์ Tools · ยังตรวจโมเดลไม่ครบ"),
+                         purpose="เริ่มด้วยคำสั่งตรวจเครื่องก่อน SAFE-Hair ใช้ภาพที่เห็นทรงผม ไม่ต้องมีเมชทรงผม ผลเป็นเส้น 3D; ไม่แก้ UV หน้า และไม่ได้เข้า CC5 ตรง ๆ โมเดลเผยแพร่มีเงื่อนไขไม่ใช้เชิงพาณิชย์"))
+
+    trellis=root/"scripts/workspace_trellis2.py"
+    if trellis.is_file():
+        rows.append(dict(id="stablegen-trellis2",category="3D จากภาพ",title="TRELLIS.2 · รูปเดียวเป็นเมช (StableGen)",
+                         source=str(trellis),cwd=str(root),
+                         command='python scripts/workspace_trellis2.py --image "<รูปหน้าตรง>" --start-local',
+                         mode="template",receipt=None,status="ใช้โมเดล StableGen ที่มีบนเครื่อง ไม่ส่งรูปขึ้นเว็บ",
+                         official_url="https://github.com/microsoft/TRELLIS.2",
+                         purpose="รัน ComfyUI เดิมที่ 127.0.0.1 บันทึก GLB และ receipt; สตูบี้แสดงชื่อขั้นและเปอร์เซ็นต์จากข้อมูลจริงของขั้นนั้น ไม่เซฟทับ CC5 หรือ Angelo"))
+    memory=root/"scripts/workspace_shot_memory.py"
+    if memory.is_file():
+        rows.append(dict(id="studio-shot-memory",category="งาน / โน้ต",title="Memory · Shot List",
+                         source=str(memory),cwd=str(root),
+                         command='python scripts/workspace_shot_memory.py list --story "<เรื่อง>"',
+                         mode="template",receipt=None,status="ใช้ฐานข้อมูลเดียวกับแถบ Memory",
+                         purpose='อ่านโน้ตตามเรื่อง/ท่อน/ช็อต; ใช้ add --story "<เรื่อง>" --shot "<ช็อต>" --note "<โน้ตสั้น>" เพื่อบันทึกเฉพาะที่ผู้ใช้ขอจด ไม่แก้ฉาก ไม่ซิงก์แชต'))
     rows.append(formframe_row(root))
+    enhance=hub_assets(root,"AI Video Enhance")/"video_ui.py"
+    rows.append(dict(id="ai-video-enhance",category="แสง / สี",title="AI Video Enhance · SkinContrast + Detail",
+        source=str(enhance),cwd=str(enhance.parent),command="",purpose="กด AI Video Enhance ด้านบนเพื่อเพิ่มรายละเอียดใบหน้า ผม และลดกะพริบ",
+        status="พร้อมเปิด" if exists(enhance) else "ไม่พบเครื่องมือ",mode="reference",receipt=None))
+    unreal_folder=hub_assets(root,"Unreal Preset")
+    for key,title,script,summary in (
+        ("unreal-preset-lumen","Unreal Preset · Lumen · โทนหลัก","Lumen-C01.py","วิดีโอต้นฉบับ 1080p30 · แสงจันทร์ C01 • ค่าไฟ กล้องและ MRQ ใน Lumen-C01.json"),
+        ("unreal-preset-iclone","Unreal Preset · iClone Match · ทดลอง","iClone-Match-Daylight.py","ภาพนิ่งทดสอบโทนกลางแจ้งของทีม แยกจากไฟล์หลัก")):
+        entry=unreal_folder/script
+        rows.append(dict(id=key,category="แสง / สี",title=title,source=str(entry),cwd=str(unreal_folder),command="",
+            purpose=summary+" • กด Unreal Preset ด้านบนเพื่อดูตัวอย่างและคัดลอกคำสั่งโทนกล้อง",
+            status="พร้อมเปิด" if exists(entry) else "ไม่พบพรีเซ็ต",mode="reference",receipt=None))
     look_match=root/"scripts/angelo_lights_clone_iclone.py"
     look_ok=exists(look_match)
     rows.append(dict(id="angelo-look-match",category="แสง / สี",title="iClone Look Match",
@@ -656,6 +729,22 @@ def index(root=ROOT,diagnostic=None,registry=None,dino=DINO):
         command=(r'& "$env:LOCALAPPDATA\Programs\Angelo\Angelo.exe" -b "<scene.blend>" --python-exit-code 5 --python scripts/angelo_anatomy_check.py -- --report "<new-report.json>"') if anatomy_ok else "",
         purpose="ตรวจข้อมือ นิ้ว และเท้าทุกเฟรม. ถ้าฉากเปิด Contact QA จะตรวจมือทะลุโต๊ะ ฝ่าเท้าวางไม่เต็ม แนวเข่า–ข้อเท้า และปลายเท้าแบะบนพื้นผิวที่ระบุ โดยพรีวิวรายงานและเรนเดอร์จริงหยุดเมื่อการตรวจที่เปิดไว้ไม่ผ่าน. มือว่างเลือกท่าพักหลัง retarget ได้ในเครื่องมือเดิม.",
         status="พบตัวตรวจ · ไม่แก้ไฟล์ฉาก" if anatomy_ok else "ไม่พบสคริปต์",mode="template" if anatomy_ok else "reference",receipt=None))
+    speech=root/"scripts/angelo_rig_speech_test.py"
+    if exists(speech):rows.append(dict(id="angelo-rig-speech",category="Motion",title="Angelo · Baramee 3D speech rig test",
+        source=str(speech),cwd=str(root),command=r'& "$env:LOCALAPPDATA\Programs\Angelo\Angelo.exe" -b --factory-startup --disable-autoexec --python-exit-code 5 -P scripts/angelo_rig_speech_test.py -- "<Baramee source.blend>" "<new study folder>" "<resume.json>"',
+        purpose="ทดสอบบารมีเฉพาะบทแรก C02 ดำตับเป็ด ท่อน 1 แยกจากตัวจริง ตรวจริกและบทก่อนใช้ ต้องมี build.flag ในโฟลเดอร์ว่างเพื่อสร้างไฟล์และภาพเคลื่อนไหว ไม่ทับ blend",
+        status="แบบฝึกริก 3D แยกจากงานจริง",mode="template",receipt=None))
+    plate=root/"scripts/angelo_plate_acting.py"
+    if exists(plate):rows.append(dict(id="angelo-plate-acting",category="Motion",title="Angelo · single-view acting test",
+        source=str(plate),cwd=str(root),command=r'& "$env:LOCALAPPDATA\Programs\Angelo\Angelo.exe" -b --factory-startup --disable-autoexec --python-exit-code 5 -P scripts/angelo_plate_acting.py -- "<shot.json>"',
+        purpose="ทดสอบหัวและคอจากภาพตรวจเดิม ใช้เส้นขอบและคีย์ใน shot.json พร้อม WAV ตรงท่อน ต้องมีโฟลเดอร์แยก ไม่ทับ Listening.blend",
+        status="ทดสอบภาพมุมเดียว",mode="template",receipt=None))
+    timing=root/"scripts/angelo_board_timing.py"
+    rows.append(dict(id="angelo-board-timing",category="กล้อง / QA",title="Storyboard Timing · Angelo",
+        source=str(timing),cwd=str(root),
+        command=r'& "$env:LOCALAPPDATA\Programs\Angelo\Angelo.exe" -b --factory-startup --app-template Video_Editing --disable-autoexec --python-exit-code 5 -P scripts/angelo_board_timing.py -- "<resume.json>" "<new.blend>" "<run_id>"',
+        purpose="วางภาพตรวจ iClone กับ WAV ตามบอร์ด 60 fps ในโฟลเดอร์บอร์ดเดิม ตรวจเฟรมและเสียงหลังเปิดกลับ ไม่ทับไฟล์หรืออนุมัติ QA",
+        status="พร้อมตรวจจังหวะ" if exists(timing) else "ไม่พบสคริปต์",mode="template",receipt=None))
     camera=root/"scripts/angelo_camera_check.py"
     camera_ok=exists(camera)
     rows.append(dict(id="angelo-camera-check",category="กล้อง / QA",title="Camera Check · Angelo",
@@ -698,6 +787,13 @@ def index(root=ROOT,diagnostic=None,registry=None,dino=DINO):
         source=str(renderer),cwd=str(root),command='python -B -X utf8 mcp_server/server.py --cli angelo_render '+json.dumps({"story":"<story>","part":1,"action":"inspect"},ensure_ascii=False).__repr__(),
         purpose="AI เรียก angelo_render โดยตรง: inspect → bind เฉพาะไฟล์ที่ตรวจแล้ว → start พร้อม user_said ตามคำสั่งจริง → status ด้วย job_id จนได้ output หรือ cancel ด้วย job_id. 1080p30 EEVEE 8 samples ใช้แสงในฉาก ไม่เช่า L4.",
         status="Local Angelo MCP / CLI" if exists(renderer) else "Source missing",mode="template",receipt=None))
+    code_motion=root/"scripts/code_motion.py"
+    if exists(code_motion):
+        rows.append(dict(id="code-motion",category="Motion",title="โมชั่นโค้ด · Code Motion",
+            source=str(code_motion),cwd=str(root),mode="template",receipt=None,
+            command='python -B -X utf8 scripts/code_motion.py --rig "<ตัวละคร CC.blend>" --cues "เดิน 4, วิ่ง 6, เดิน 2, หันขวา 90, นั่ง, ยืน 1.5" --out "<โฟลเดอร์ใหม่>"',
+            purpose="สั่งเป็นคำไทย ได้โมชั่นเดิน วิ่ง หยุด ถอย ก้าวข้าง หัน มอง นั่ง ลุก บนกระดูก CC ใน Angelo คำนวณรอยเท้าและการถ่ายน้ำหนักเอง ได้ motion.blend กับ preview.mp4 ไม่ใช้เน็ต ไม่เสียเครดิต ไม่ทับไฟล์เดิม ดูคำสั่งด้วย --help ยังไม่ทำท่าจับของ กอด เต้น หรือผ้าพลิ้ว",
+            status="ทดสอบกับแสงจันทร์บนพื้นเรียบแล้ว · ยังไม่เคยใช้ในฉากจริง"))
     angelo=root/"scripts/angelo_motion.py"
     angelo_ok=exists(angelo) and angelo.stat().st_size>0
     rows.append(dict(id="angelo-motion",category="Motion",title="Angelo / Kimodo Motion",
@@ -901,6 +997,7 @@ def metadata_prompt(mode,selected):
 # Search the current source registry and catalogue, never import or run discovered
 # tools. This is a recommendation, not a new production gate or dispatcher.
 TASK_VOCAB = (
+    (("โมชั่นโค้ด","โมชันโค้ด","โมชั่นโค๊ด","โมชั่นโคด","โมชั่นจากโค้ด","code motion","เดินแล้วนั่ง","ท่าเดิน","ท่าวิ่ง","ก้าวเดิน","นั่งเก้าอี้"),("code motion","โมชั่นโค้ด")),
     (("ข้อมือ","มือพัง","นิ้ว","ข้อศอก","หัวเข่า","เข่า","เท้า","ข้อเท้า","ทะลุโต๊ะ","ขาพัง","wrist","elbow","finger","knee","foot","ankle","toe","contact","penetration"),("anatomy check",)),
     (("จับของ","กำของ","จับแก้ว","กำมือ","จับพร็อพ","hand contact","grip","grasp"),("hand contact","anatomy check")),
     (("แสงไม่ตรง","แสงมืด","พรีเซ็ตแสง","แสงต่อเนื่อง","โทนแสง","look match"),("look match",)),
@@ -998,6 +1095,32 @@ def _task_rank(rows,task,limit):
     candidates.sort(key=order);refs.sort(key=order)
     return candidates[:limit],refs[:min(limit,3)]
 
+def _native_camera_edit(task, app):
+    """Route explicit iClone camera edits, not camera review or generic motion."""
+    q=_search_text(task)
+    if app!="iclone" and not (app=="both" and "iclone" in q):
+        return False
+    if any(_search_has(q,x) for x in ("angelo","blender","ไม่ต้องแก้กล้อง","ไม่ต้องขยับกล้อง","ห้ามแก้กล้อง","อย่าแก้กล้อง")):
+        return False
+    return bool(re.search(
+        r"(?:แก้|ขยับ|ปรับ)\s*กล้อง|กล้อง\s*(?:[0-9๐-๙]+\s*)+(?:ถอย|ซูม|ดอลลี่|แพน|เลื่อน|ขยับ)|"
+        r"\b(?:adjust|move|edit|dolly|pan)\s+(?:the\s+)?camera\b",q))
+
+
+# Exact task names only. OpenBot passes the current operation, never the script
+# or the whole conversation. These are read-first suggestions, not dispatch.
+_ICLONE_TASK_ROUTES = (
+    (("ตรวจกล้อง","เช็กกล้อง","camera review","camera"),7,"scene_command","scene cameras cuts camera_lens camera_keys","camera_set_keys / camera_create"),
+    (("ปรับท่ามือ","ปรับมือ","ปรับศีรษะ","ปรับท่าทาง","pose"),4,"scene_command","scene actors actor_rig pose_controls","pose_adjust_keys"),
+    (("ตรวจเสียง","เสียง","sound"),3,"central_work_standard","inspect_sound","audio_mix_probe"),
+    (("ลิปซิงก์","ลิปซิงค์","lip sync","lipsync"),5,"central_work_standard","inspect_sound","prepare_lipsync"),
+    (("สีหน้า","กะพริบตา","expression"),4,"central_work_standard","resume","prepare_pose_base / prepare_expressions_lighting (step 6)"),
+    (("ตรวจช็อต","ตรวจการแสดง","review shot"),4,"central_work_standard","inspect","repair_check"),
+    (("บันทึกโปรเจกต์","เซฟโปรเจกต์","save"),9,"central_work_standard","inspect","save_progress"),
+    (("เรนเดอร์","render"),9,"central_work_standard","render_check","render_approved"),
+)
+
+
 def select_tools(root,task,app="both",limit=5):
     """Current local registered tool candidates. No dispatch, live I/O or QA."""
     root=Path(root).resolve()
@@ -1032,7 +1155,7 @@ def select_tools(root,task,app="both",limit=5):
         rows.append({"id":"mcp:cc5:"+r["tool"],"category":"MCP CC5","title":r["tool"],
             "source":str(cc/"mcp_server/server.py"),"cwd":str(cc),"mode":"reference","command":"",
             "status":r["route"],"purpose":r["description"],"signature":r["signature"],"registered":True})
-    shared={"mixamo-library","forma-mesh","bda-anchor","mesh-quality","rigfit-cpu","formframe","angelo-look-match","angelo-anatomy-check","angelo-camera-check","angelo-hand-contact","angelo-motion","angelo-clip-motion","angelo-review-preview","angelo-render","video-all-frame-review"}
+    shared={"cc5-hand-poses","mixamo-library","forma-mesh","bda-anchor","mesh-quality","rigfit-cpu","formframe","angelo-look-match","angelo-anatomy-check","angelo-camera-check","angelo-board-timing","angelo-plate-acting","angelo-rig-speech","angelo-hand-contact","angelo-motion","code-motion","angelo-clip-motion","angelo-review-preview","angelo-render","video-all-frame-review"}
     def in_scope(r):
         ident=r["id"]
         if app=="both":return True
@@ -1043,7 +1166,30 @@ def select_tools(root,task,app="both",limit=5):
         scoped=[r for r in scoped if r["id"]=="ac9-cloth"]
         candidates,refs=_task_rank(scoped,"AC9",limit)
     else:
-        candidates,refs=_task_rank(scoped,task,limit)
+        camera_route="mcp:story:scene_command"
+        native=next((r for r in scoped if r["id"]==camera_route and r.get("registered")),None)
+        route=next((r for r in _ICLONE_TASK_ROUTES if app=="iclone" and
+                    " ".join(task.casefold().split()) in r[0]),None)
+        if route:
+            _,step,owner,read,operation=route
+            match=next((r for r in scoped if r["id"]=="mcp:story:"+owner and r.get("registered")),None)
+            candidates,refs=[],[]
+            if match:
+                candidates,refs=_task_rank([match],owner.replace("_"," "),1)
+                if candidates:
+                    args={"ops":read.split(),"dry_run":True} if owner=="scene_command" else {"action":read}
+                    candidates[0].update(confidence="exact_studio_task",worksheet_step=step,
+                                         next_read={"tool":owner,**args},operation_after_review=operation)
+            if not candidates:notes.append("Required registered owner unavailable: "+owner)
+        elif native and _native_camera_edit(task,app):
+            # Use the existing registered owner, not a keyword hit on "motion".
+            # This recommendation never dispatches or changes the scene.
+            candidates,refs=_task_rank([native],"scene command",1)
+            candidates[0]["next_read"]={"tool":"scene_command","ops":["scene","cameras","cuts","camera_lens","camera_keys"],"dry_run":True}
+            candidates[0]["confidence"]="explicit_camera_edit"
+            candidates[0].update(worksheet_step=7,operation_after_review="camera_set_keys / camera_create")
+        else:
+            candidates,refs=_task_rank(scoped,task,limit)
     return {"app":app,"task":task,"catalog_count":len(scoped),"registry_counts":{"iclone":len(story),"cc5":len(cc5)},
         "candidates":candidates,"reference_matches":refs,"notes":notes,
         "fresh_source_scan":True,"client_catalog_verified":False,"dispatched":False,"scene_changed":False,
@@ -1309,6 +1455,29 @@ class Panel:
         self.owner=owner;self.rows={};self.diag={};self.registry=[];self.loaded=False;self.usage={};self.global_usage={};self.usage_key=None
         self.tab=ttk.Frame(tabs,padding=6);tabs.add(self.tab,text="Tools")
         line=ttk.Frame(self.tab);line.pack(fill="x")
+        ttk.Button(line,text="CC5 Workflow",command=owner.cc5_workflow.show).pack(side="left",padx=(0,5))
+        def open_hand_pose():
+            if __package__:
+                from . import workspace_cc5_hand_pose
+            else:
+                import workspace_cc5_hand_pose
+            workspace_cc5_hand_pose.show(owner)
+        ttk.Button(line,text="ท่ามือ CC5",command=open_hand_pose).pack(side="left",padx=(0,5))
+        def open_astra_assets():
+            if __package__:
+                from . import workspace_astra_assets
+            else:
+                import workspace_astra_assets
+            workspace_astra_assets.show(owner)
+        if exists(owner.root/"scripts/workspace_astra_assets.py"):
+            ttk.Button(line,text="คลังแอสเซต Astra",command=open_astra_assets).pack(side="left",padx=(0,5))
+        def open_bob():
+            if __package__:
+                from . import workspace_bob
+            else:
+                import workspace_bob
+            workspace_bob.show(owner)
+        ttk.Button(line,text="Bob 3D",command=open_bob).pack(side="left",padx=(0,5))
         def open_mixamo():
             if __package__:
                 from . import mixamo_library

@@ -293,6 +293,15 @@ try:
                   "Eye_Cheek_Raise_L", "Eye_Cheek_Raise_R", "Brow_Raise_Outer_L", "Brow_Raise_Outer_R",
                   "Mouth_Corner_Down_L", "Mouth_Corner_Down_R", "Brow_Drop_L", "Brow_Drop_R", "Brow_Compress_L", "Brow_Compress_R"]
             WT = lambda W: [0.8 * W, 0.8 * W, 0.55 * W, 0.55 * W, 0.6 * W, 0.6 * W, 0.2 * W, 0.2 * W] + [0.0] * 6
+            HAVE = set(fc.GetExpressionNames(""))
+            if "Mouth_Corner_Up_L" not in HAVE:   # 2026-11-30: older CC3 face set (160 names) has no Mouth_Corner_*:
+                # the whole key call wrote nothing and the face stayed blank. Use that set's own smile names.
+                NM = ["Mouth_Smile_L", "Mouth_Smile_R", "Cheek_Raise_L", "Cheek_Raise_R", "Brow_Raise_Outer_L", "Brow_Raise_Outer_R",
+                      "Brow_Drop_L", "Brow_Drop_R", "Brow_Compress_L", "Brow_Compress_R"]
+                WT = lambda W: [0.75 * W, 0.75 * W, 0.6 * W, 0.6 * W, 0.2 * W, 0.2 * W] + [0.0] * 4
+            keep = [i for i, k in enumerate(NM) if k in HAVE]
+            if not keep: raise RuntimeError("no smile expression names on " + name)
+            NM0, WT0 = NM, WT; NM = [NM0[i] for i in keep]; WT = lambda W, _w=WT0: [_w(W)[i] for i in keep]
             vis = sorted(s.get("visible") or [[0, 1]]); wins = []
             for i, (t0, on) in enumerate(vis):
                 t1 = vis[i + 1][0] if i + 1 < len(vis) else END

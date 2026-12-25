@@ -28,6 +28,7 @@ if __name__ == "__main__" and not __package__:
     import workspace_luna_companion as luna_companion
     import workspace_tray
     import workspace_angelo_activity as angelo_activity
+    import workspace_shot_memory as shot_memory
 else:
     from scripts import colab_l4
     from scripts import workspace_tool_catalog as tool_catalog
@@ -37,6 +38,7 @@ else:
     from scripts import workspace_luna_companion as luna_companion
     from scripts import workspace_tray
     from scripts import workspace_angelo_activity as angelo_activity
+    from scripts import workspace_shot_memory as shot_memory
 
 ROOT=Path(__file__).resolve().parents[1]
 LOCAL=Path(os.environ.get("LOCALAPPDATA",Path.home()/"AppData/Local"))
@@ -132,7 +134,7 @@ def build_catalog_prompt(mode, selected, *, cc5_root=None):
             "ตรวจ manifest ของเรื่องและ actor ที่ตรงกัน อ่านขั้นทั้งหมดจาก Preview จริง: งานออกแบบ cast/ภาพต้นแบบ ใบหน้า 3D และ UV, ทรงผม, เสื้อผ้าและวัสดุ, fit/skin weights, ภาพและ motion QA, ส่งมอบ iAvatar ตามลำดับและ gate ของงานจริง ห้ามสลับลำดับโดยอาศัยรายการสรุปนี้",
             "รักษาเอกลักษณ์ใบหน้าและ UV layout ใช้เครื่องมือ UV/ใบหน้าที่มาตรฐาน CC5 ระบุ ไม่สร้างภาพบุคคลแทน atlas ตรวจผมและวัสดุหลังฟิตชุด ใช้ Blender สำหรับ geometry/UV/cloth ที่ต้องแก้จริง และ CC5 สำหรับตัวละครและผลทดสอบ runtime",
             "อ่านคู่มือชุดจาก cc5_plugin/CC5Bridge/GARMENT_CREATION.md ใน CC5 Characters และใช้ทะเบียนงาน/หลักฐานเดิม ไม่สร้างไฟล์สถานะซ้ำ",
-            "อ่านมาตรฐานกลาง CC5: CC5 Characters/docs/production/THAI_CHARACTER_MASTER.md และใช้ CC5 Studio Tools กับโปรเจกต์และตัวละครจริง",
+            "อ่านมาตรฐานกลาง CC5: CC5 Characters/docs/production/THAI_CHARACTER_MASTER.md และเริ่มที่ Studio Hub → Tools → CC5 Workflow เพื่อเรียก Python กับตัวละครจริง",
             "ใช้ Ai-cc5.cmd preview และ garment next --json ตามประเภทงาน เลือกเครื่องมือหรือ Python เดิมสำหรับขั้นที่อนุญาต ไม่เขียนสคริปต์ใหม่แทนของเดิมโดยไม่จำเป็น",
             "สำหรับ CC5 Bridge ใช้ตัวรอผล Python เดิมที่ตรวจ Undo popup ระหว่างรอ; CC5_POPUP เป็นหลักฐานการจัดการหน้าต่าง ไม่ใช่ผลสำเร็จของงาน ตรวจ receipt เดิม ห้ามส่งคำสั่งซ้ำเมื่อผลยังไม่ชัด",
             "งานเสื้อแพตเทิร์นใช้ AC9 ตัวเดียว เริ่มที่ python scripts/AC9.py next จากโฟลเดอร์ Studio Hub ใช้ checklist อ่านการตรวจทุกขั้น ต่อด้วย --label ของรอบจริงและ start / run / angelo / capture / done ตามขั้นของ Preview ไม่ข้ามการตรวจหรืออนุมัติ สตูบี้อ่านผลจากการเรียกจริง",
@@ -177,7 +179,7 @@ def build_catalog_prompt(mode, selected, *, cc5_root=None):
         "",
         "ไม่ผูกกับ AI หรือผู้ให้บริการรายใด: ChatGPT, Codex, Claude หรือ AI อื่นที่มีสิทธิ์เข้าถึงเครื่องมือ ให้เลือก MCP ที่มีอยู่หรือ Terminal/CLI ของโปรเจกต์โดยตรง ไม่จำเป็นต้องผ่าน Dino",
         "Live Code เป็นหน้าดูการรันจริง ไม่ใช่ช่องสั่งงานหรือสิทธิ์เพิ่ม: ใช้ทางเข้ามาตรฐานเดิมที่มีหลักฐานการรัน ไม่สร้างตัวรันหรือคิวใหม่",
-        ("สำหรับ iClone ใช้ Story Tools MCP หรือ mcp_server/server.py --cli ของโปรเจกต์โดยตรงตาม schema จริง พร้อม workspace_plan และ run_id/task_id เมื่อรองรับ" if not is_cc5 else "สำหรับ CC5 ใช้ Ai-cc5.cmd และ Python กลางของ CC5 Studio โดยตรงจาก Terminal หรือผ่าน MCP ที่มีสิทธิ์ ตรวจคู่มือและ receipt จริงของขั้นนั้น"),
+        ("สำหรับ iClone ใช้ Story Tools MCP หรือ mcp_server/server.py --cli ของโปรเจกต์โดยตรงตาม schema จริง พร้อม workspace_plan และ run_id/task_id เมื่อรองรับ" if not is_cc5 else "สำหรับ CC5 ใช้ Ai-cc5.cmd และ Python กลางที่ Studio Hub → Tools → CC5 Workflow เรียกจากหน้าต่างนี้จาก Terminal หรือผ่าน MCP ที่มีสิทธิ์ ตรวจคู่มือและ receipt จริงของขั้นนั้น"),
         "ถ้าเส้นทางใดไม่ส่งโค้ด/Output จริงเข้า Live Code ให้ระบุช่องว่างการติดตามตามจริง ไม่บังคับเปลี่ยน AI ไม่เขียนสถานะจำลอง และไม่รันงานซ้ำเพื่อให้ขึ้นหน้าจอ",
         "ก่อนรัน ระบุว่าจะทำขั้นไหน ใช้เครื่องมืออะไรและขอบเขต " + scope_keys + "; ระหว่างรันให้หน้าต่างเดิมแสดงคำสั่ง สถานะ เวลา และ Output ที่มาจากตัวรันจริง",
         "ขึ้น ‘กำลังทำงาน’ เฉพาะตอนที่รันจริง ถ้าตัวรันไม่ส่งสถานะหรือคำสั่ง ให้บอกข้อจำกัด ไม่สร้างบันทึกแทนและไม่ใช้ประวัติงานอื่น",
@@ -504,7 +506,7 @@ def _parse_workspace_event(line):
     try:j=json.loads(line.decode("utf-8"))
     except (ValueError,UnicodeError):return None
     if not isinstance(j,dict) or j.get("event") not in EVENTS:return None
-    if j.get("source") not in ("story_mcp","dino_mcp","colab_cli","angelo_python","ac9_cli"):return None
+    if j.get("source") not in ("story_mcp","dino_mcp","colab_cli","angelo_python","ac9_cli","memory_cli","trellis_cli"):return None
     cid=j.get("call_id")
     if not isinstance(cid,str) or not ID.fullmatch(cid):return None
     j=safe_object(j);j["scope"]=scope(j.get("scope"));j["at"]=number(j.get("at"))
@@ -626,7 +628,7 @@ def merge_activity(events,jobs,now=None,limit=160):
         k=(e.get("source",""),e["call_id"])
         row=calls.get(k,{"id":"call:"+k[0]+":"+k[1],"at":e["at"],"scope":{}})
         start=row["at"];row.update(e);row["at"]=start
-        if e["event"]=="workspace_tool_started":row["status"]="started"
+        if e["event"]=="workspace_tool_started":row.update(status="started",last_update_at=e["at"])
         else:row["finished_at"]=e["at"]
         calls[k]=row
     out=[];used=set()
@@ -644,8 +646,25 @@ def merge_activity(events,jobs,now=None,limit=160):
         v.pop("sketch_process_verified",None)
         angelo_activity.mark_stage(v,now)
         v.pop("ac9_verified",None)
+        v.pop("trellis_verified",None)
+        if v.get("source")=="trellis_cli" and v.get("status")=="started":
+            stamp=number(v.get("last_update_at"))
+            if (v.get("tool_id")=="stablegen-trellis2" and not v.get("finished_at")
+                    and 0<=now-(stamp or number(v["at"]))<=20
+                    and angelo_activity.verified_process(v)):
+                v.update(status="running",trellis_verified=True)
+            else:
+                v["status"]="result not observed"
+        v.pop("memory_verified",None)
+        if v.get("source")=="memory_cli" and v.get("status")=="started":
+            if (v.get("tool_id")=="studio-shot-memory" and v.get("operation") in ("list","add")
+                    and not v.get("finished_at") and 0<=now-number(v["at"])<=30
+                    and angelo_activity.verified_process(v)):
+                v.update(status="running",memory_verified=True)
+            else:
+                v["status"]="result not observed"
         if v.get("source")=="ac9_cli" and v.get("status")=="started":
-            if (v.get("tool_id")=="ac9-cloth" and not v.get("finished_at")
+            if ((v.get("tool_id")=="ac9-cloth" or (v.get("tool_id")=="ac9-partfit-contact" and v.get("operation")=="fit-contact")) and not v.get("finished_at")
                     and 0<=now-number(v["at"])<=3600 and angelo_activity.verified_process(v)):
                 v.update(status="running",ac9_verified=True)
             else:
@@ -1603,6 +1622,15 @@ def cc5_checklist(root, story, actor=None):
             if short in cast and cast[short] == title:
                 continue
             cast.setdefault(key,title)
+    production_cast = dict(cast)
+    # The source story can include supporting cast still missing a production ticket.
+    # Keep those selectable; the Python runner rejects unregistered/mismatched tickets.
+    raw_cast=manifest.get("cast_brief")
+    if isinstance(raw_cast,dict):
+        for key,item in raw_cast.items():
+            name=item.get("name") if isinstance(item,dict) else None
+            if cc5_id(key) and isinstance(name,str) and name not in cast.values():
+                cast.setdefault(key,safe(name,100))
     rows = []
     def add(key,title,status="pending",detail=""):
         rows.append((key,title,status,detail))
@@ -1635,15 +1663,15 @@ def cc5_checklist(root, story, actor=None):
         except (ValueError,OSError):
             detail="อ่านปลายทางไม่ได้"
     add("desktop","สร้างโฟลเดอร์ส่งงานบน Desktop",save_status,detail)
-    portrait_actors = {key for key in cast if cc5_portrait_evidence(run, story, key)}
-    ready, total = len(portrait_actors), len(cast)
-    remaining = [name for key,name in cast.items() if key not in portrait_actors]
+    portrait_actors = {key for key in production_cast if cc5_portrait_evidence(run, story, key)}
+    ready, total = len(portrait_actors), len(production_cast)
+    remaining = [name for key,name in production_cast.items() if key not in portrait_actors]
     add("portraits_total", f"ภาพเรฟใบหน้าทั้งเรื่อง · {ready}/{total}",
         "done" if total > 0 and ready == total else "incomplete" if total else "pending",
         ("เหลือ: " + ", ".join(remaining)) if remaining else
         ("ภาพเรฟครบตามรายชื่อ" if total else "ยังไม่มีรายชื่อตัวละคร"))
-    face_delivered=cc5_uv_face_deliveries(dest,story,cast)
-    uv_remaining=[name for key,name in cast.items() if key not in face_delivered]
+    face_delivered=cc5_uv_face_deliveries(dest,story,production_cast)
+    uv_remaining=[name for key,name in production_cast.items() if key not in face_delivered]
     add("face_uv_total",f"UV Face ทั้งเรื่อง · {len(face_delivered)}/{total}",
         "done" if total and len(face_delivered)==total else "incomplete" if total else "pending",
         ("เหลือ: "+", ".join(uv_remaining)) if uv_remaining else "ไฟล์ UV Face ครบตามรายชื่อ")
@@ -2041,12 +2069,22 @@ class Workspace(tk.Tk):
         self.settings_button=ttk.Button(header,text="\u2699",width=3,command=self.open_settings)
         self.settings_button.pack(side="right",anchor="n",padx=(8,0))
         # Existing browser Goal Tracker is the single Supervisor start entrypoint.
+        self.unreal_preset_button=ttk.Button(header,text="Unreal Preset",command=self.open_unreal_presets)
+        self.unreal_preset_button.pack(side="right",anchor="n",padx=(8,0))
+        self.video_enhance_button=ttk.Button(header,text="AI Video Enhance",command=self.open_video_enhance)
+        self.video_enhance_button.pack(side="right",anchor="n",padx=(6,0))
         self.mascot_check.pack(side="right",anchor="n",padx=(8,0))
         self.luna_runtime=luna_companion.Runtime(self,self.show_luna_message,
             on_motion=self.agent_presence.play_companion_motion,
             on_faces=self.agent_presence.play_faces,enabled=not self.smoke)
         self.agent_presence.set_wake_callback(self.luna_runtime.wake,self.luna_runtime.invent)
+        if __package__:
+            from . import workspace_cc5_workflow
+        else:
+            import workspace_cc5_workflow
+        self.cc5_workflow=workspace_cc5_workflow.Panel(self)
         self.tools_panel=tool_catalog.Panel(self,self.tabs)
+        self.shot_memory_panel=shot_memory.Panel(self,self.tabs)
         self.colab_panel=colab_l4.Panel(self,self.tabs)
         self._initial_colab_balance=False
         pv=ttk.Frame(self.tabs,padding=6);self.preview_tab=pv;self.tabs.add(pv,text="Preview")
@@ -2064,6 +2102,27 @@ class Workspace(tk.Tk):
         # Keep the work area compact; no redundant footer.
         self.render_iclone_standard({})
         self.after(50,self.refresh);self.after(150,self.poll)
+    def open_video_enhance(self):
+        import subprocess
+        from pathlib import Path
+        from tkinter import messagebox
+        folder=tool_catalog.hub_assets(self.root,"AI Video Enhance")
+        exe=Path(sys.executable).with_name("pythonw.exe")
+        if not exe.is_file():exe=Path(sys.executable)
+        try:
+            ui=folder/"video_ui.py"
+            if not ui.is_file():raise FileNotFoundError(str(ui))
+            subprocess.Popen([str(exe),"-B","-X","utf8",str(ui)],cwd=str(folder))
+        except OSError as error:
+            messagebox.showerror("AI Video Enhance",str(error),parent=self)
+
+    def open_unreal_presets(self):
+        if __package__:
+            from . import workspace_unreal_presets as gallery
+        else:
+            import workspace_unreal_presets as gallery
+        return gallery.show(self,tool_catalog.hub_assets(self.root,"Unreal Preset"))
+
     def open_settings(self):
         dlg=getattr(self,"settings_dialog",None)
         if dlg is not None and dlg.winfo_exists():dlg.lift();dlg.focus_set();return
@@ -2672,7 +2731,12 @@ class Workspace(tk.Tk):
         label=row.get("time_basis","เวลาเริ่มที่บันทึก")
         phase=row.get("status","")
         status="กำลังทำงาน" if phase in WORKING else STATUS.get(phase,phase)
-        self.live_status_text.set((status+"  ·  "+tool_catalog.activity_name(row)) if status else "")
+        suffix=tool_catalog.activity_name(row)
+        if row.get("source")=="trellis_cli":
+            phase=safe(row.get("trellis_stage",""),75)
+            pct=row.get("trellis_percent")
+            suffix="TRELLIS.2 · "+phase+(f" {pct}%" if type(pct) is int and 0<=pct<=100 else "")
+        self.live_status_text.set((status+"  ·  "+suffix) if status else "")
         self.live_status_banner.configure(foreground=WORKING_COLOR if phase in WORKING else
                                          "#36475b" if phase not in FAILED else "#aa231f")
         end=" | จบ "+fmt_time(row.get("finished_at")) if number(row.get("finished_at")) else ""
@@ -2715,6 +2779,12 @@ class Workspace(tk.Tk):
             story=self.story.get()
             return mode,({"story":story} if story and story in stories(self.root) else {})
         return mode,dict(story=t[0],part=t[1])
+
+    def memory_story_title(self, key):
+        if cc5_id(key):
+            doc=cc5_obj(self.root.parent/"CC5 Characters"/"stories"/(key+".json"))
+            return doc.get("title") or key
+        return ""
 
     def prepare_resume(self):
         if self.resume_future is not None:
@@ -2843,6 +2913,10 @@ class Workspace(tk.Tk):
 
     def close(self):
         if self.closed:return
+        if self.cc5_workflow.busy:
+            self.cc5_workflow.status.set("Python ยังรันอยู่ รอผลก่อนปิด Studio Hub")
+            self.cc5_workflow.show()
+            return
         render=getattr(self,"angelo_window",None)
         if getattr(render,"running",False):
             render.deiconify()
